@@ -14,6 +14,6 @@ where
         result
             .iter()
             .zip(expected.iter())
-            .all(|(l, r)| relative_eq!(l, r))
+            .all(|(l, r)| relative_eq!(l, r, epsilon = T::default_epsilon()))
     }
 }

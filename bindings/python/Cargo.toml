@@ -19,18 +19,18 @@ crate-type = ["cdylib"]
 [dependencies]
 # "extension-module" tells pyo3 we want to build an extension module (skips linking against libpython.so)
 # "abi3-py313" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.13
-pyo3 = { version = "0.29.0", features = ["extension-module", "abi3-py313", "either"] }
-numpy = "0.29.0"
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py313", "either"] }
+numpy = "0.30.0"
 isodistrreg = { workspace = true, features = ["parallel", "partial-order", "serde", "subagging"] }
 num-traits = "0.2.19"
 itertools = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-postcard = { version = "1.1.3", features = ["use-std"] }
+postcard = { version = "1.2.0", features = ["use-std"] }
 rayon = { workspace = true }
 kdam = { version = "0.6.4", features = ["notebook", "template"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-pyo3 = { version = "0.29.0", features = ["generate-import-lib"] }
+pyo3 = { version = "0.30.1", features = ["generate-import-lib"] }
 
 [lints]
 workspace = true
