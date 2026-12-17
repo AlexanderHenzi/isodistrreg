@@ -12,8 +12,8 @@ abstract: >-
   right-censored responses via Survival-IDR. Implemented in Rust, with
   bindings for Python and R.
 type: software
-version: 0.6.0
-date-released: "2026-08-20"
+version: 0.6.1
+date-released: "2026-12-17"
 license: GPL-2.0-or-later
 repository-code: "https://github.com/AlexanderHenzi/isodistrreg"
 keywords:

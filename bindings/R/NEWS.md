@@ -1,19 +1,10 @@
-# isodistrreg (development version)
+# isodistrreg 0.6.1
 
-* Declared minimum Rust version: 1.91.
-* Python: fixed wrong `fit_park` estimates at times after the last observation
-  of any group. Such a group stopped constraining the others, which biased their
-  CDFs in the upper tail.
-* Python: the default `centers` of `fit_park` no longer contain duplicates when
-  `x` has ties; these split observations at and next to a tied value over
-  separate rows with the same center.
-* Python: `fit_park` raises a `ValueError` on invalid input, which previously
-  raised a `PanicException`, gave meaningless results (`NaN` in `x` or
-  `epsilon`) or never returned (`epsilon <= 0`). Very small positive values of
-  `epsilon` no longer hang either.
-* Python: the type stub of `fit_park` now names its arguments `y` and
-  `y_observed`, as the function itself does, and its documentation states that
-  the fit is decreasing in `x`.
+* Python: censored outcomes can be passed as one structured (time, event) array.
+* Python: `IsotonicDistributionalRegressor` follows scikit-learn conventions;
+  its settings move from `fit()` to the constructor (breaking).
+* Python: stricter input validation, and `fit_park` fixes.
+* Minimum Rust version 1.91; updated dependencies.
 
 # isodistrreg 0.6.0
 
