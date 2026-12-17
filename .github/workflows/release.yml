@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: astral-sh/setup-uv@v10.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Build sdist
         working-directory: bindings/python
         run: uv run --no-project --with maturin maturin sdist --out "$GITHUB_WORKSPACE/dist"
@@ -99,7 +99,7 @@ jobs:
           path: dist
           pattern: release-*
           merge-multiple: true
-      - uses: astral-sh/setup-uv@v10.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Check metadata
         run: uv run --with twine twine check --strict dist/*
       - name: Verify release tag matches built version
