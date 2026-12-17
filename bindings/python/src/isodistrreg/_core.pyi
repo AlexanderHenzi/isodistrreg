@@ -5,15 +5,27 @@ import numpy.typing as npt
 
 def fit_park(
     x: npt.ArrayLike,
-    time: npt.ArrayLike,
-    event: Optional[npt.ArrayLike] = None,
+    y: npt.ArrayLike,
+    y_observed: Optional[npt.ArrayLike] = None,
     centers: Optional[npt.ArrayLike] = None,
     epsilon: float = 1e-4,
     parallel: bool = False,
 ) -> Tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64]]:
     """
-    ``time`` may be a structured array holding both the times and the event
-    indicators, as described for ``IDR``; ``event`` is then omitted.
+    Fit the pointwise constrained nonparametric maximum likelihood estimator of stochastically ordered survival
+    functions (Park, Taylor & Kalbfleisch, 2012), grouping observations by their closest value in ``centers``.
+
+    Assumes that ``y`` is stochastically *decreasing* in ``x``, like ``IDR`` with ``decreasing=True`` and opposite
+    to the default of ``IDR``; pass ``-x`` for an increasing relation.
+
+    x: Finite covariate values.
+    y: Event or censoring times, or a structured array holding both the times and the event indicators as
+        described for ``IDR``; ``y_observed`` is then omitted and otherwise required.
+    centers: Finite, strictly increasing group centers; by default evenly spaced quantiles of ``x``.
+    epsilon: Positive tolerance of the bisections, on the scale of the log survival probability.
+    parallel: Whether to process the times in parallel.
+    Returns: the CDFs of shape (n_centers, n_times), the centers that have observations, and the times at which
+        the estimate can change. A CDF is NaN after the last observation of its group, unless it has reached one.
     """
 
 class IDR:

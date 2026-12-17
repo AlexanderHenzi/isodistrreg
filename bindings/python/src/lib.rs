@@ -2658,6 +2658,45 @@ fn kaplan_meier<'py>(
 
 mod park;
 
+/// Fit the pointwise constrained nonparametric maximum likelihood estimator of
+/// stochastically ordered survival functions (Park, Taylor & Kalbfleisch, 2012).
+///
+/// Observations are grouped by their closest value in ``centers``. The fit assumes
+/// that ``y`` is stochastically *decreasing* in ``x``, like ``IDR`` with
+/// ``decreasing=True`` and opposite to the default of ``IDR``; pass ``-x`` for an
+/// increasing relation.
+///
+/// Parameters
+/// ----------
+/// x : array_like, shape (n,)
+///     Covariate values. Must be finite.
+/// y : array_like, shape (n,)
+///     Event or censoring times; NaN is rejected. May also be a structured array
+///     holding both the times and the event indicators, as described for ``IDR``;
+///     ``y_observed`` is then omitted.
+/// y_observed : array_like, shape (n,)
+///     True (or 1) marks an event, False (or 0) a censored observation. Required
+///     unless ``y`` is a structured array.
+/// centers : array_like, shape (k,), optional
+///     Finite, strictly increasing group centers. Centers that attract no
+///     observation are dropped. By default, evenly spaced quantiles of ``x``, their
+///     number following from a rule-of-thumb bandwidth.
+/// epsilon : float, default 1e-4
+///     Positive tolerance of the bisections, on the scale of the log survival
+///     probability.
+/// parallel : bool, default False
+///     Whether to process the times in parallel.
+///
+/// Returns
+/// -------
+/// cdf : ndarray, shape (n_centers, n_times)
+///     Estimated CDFs. A row is NaN after the last observation of its group, unless
+///     it has reached one by then.
+/// centers : ndarray, shape (n_centers,)
+///     The centers that have observations.
+/// times : ndarray, shape (n_times,)
+///     Times at which the estimate can change: the event times, and the smallest
+///     float above each censoring time.
 #[allow(clippy::type_complexity)]
 #[pyfunction(
     signature = (
@@ -2690,6 +2729,40 @@ fn fit_park<'py>(
     };
     let y: AlignedArray1<'py, f64> = y.extract()?;
     let y_observed = extract_event_indicator(&y_observed)?;
+
+    if y.len() != x.len() || y_observed.len() != x.len() {
+        return Err(PyValueError::new_err(
+            "x, y and y_observed should have the same length",
+        ));
+    }
+    if x.is_empty() {
+        return Err(PyValueError::new_err(
+            "at least one observation is required",
+        ));
+    }
+    if x.as_array().iter().any(|v| !v.is_finite()) {
+        return Err(PyValueError::new_err("x must contain only finite values"));
+    }
+    if y.as_array().iter().any(|v| v.is_nan()) {
+        return Err(PyValueError::new_err("y must not contain NaN values"));
+    }
+    if let Some(centers) = &centers {
+        let centers = centers.as_array();
+        if centers.is_empty()
+            || centers.iter().any(|v| !v.is_finite())
+            || centers
+                .iter()
+                .zip(centers.iter().skip(1))
+                .any(|(a, b)| a >= b)
+        {
+            return Err(PyValueError::new_err(
+                "centers must be nonempty, finite and strictly increasing",
+            ));
+        }
+    }
+    if !(epsilon.is_finite() && epsilon > 0.0) {
+        return Err(PyValueError::new_err("epsilon must be positive and finite"));
+    }
 
     let mut storage = None;
     let covariate = maybe_allocate(&x, &mut storage);

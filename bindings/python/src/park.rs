@@ -98,6 +98,15 @@ fn m_events(gd: &GroupData, x: f64) -> usize {
     searchsorted_right(&gd.evt_times, x)
 }
 
+/// Width at which to stop bisecting `[lo, hi]`: `epsilon`, but never less than
+/// `f64` can resolve at the magnitude of the problem. Without the floor, a small
+/// `epsilon` leaves a bracket of adjacent floats that never shrinks further.
+#[inline]
+fn bracket_tolerance(epsilon: f64, lo: f64, hi: f64, scale: f64) -> f64 {
+    let magnitude = scale.max(lo.abs()).max(hi.abs());
+    epsilon.max(4.0 * f64::EPSILON * magnitude)
+}
+
 fn solve_k_for_q(nj: &[f64], dj: &[f64], q: f64, epsilon: f64) -> f64 {
     if q >= 0.0 {
         return f64::INFINITY;
@@ -126,8 +135,10 @@ fn solve_k_for_q(nj: &[f64], dj: &[f64], q: f64, epsilon: f64) -> f64 {
         }
     }
 
+    // `k` only enters through `n + k`, so the group size sets its resolution.
+    let scale = nj.iter().copied().fold(1.0, f64::max);
     let (mut lo, mut hi) = (lb, ub);
-    while hi - lo >= epsilon {
+    while hi - lo >= bracket_tolerance(epsilon, lo, hi, scale) {
         let mid = 0.5 * (lo + hi);
         if f(mid) < 0.0 {
             lo = mid;
@@ -138,13 +149,16 @@ fn solve_k_for_q(nj: &[f64], dj: &[f64], q: f64, epsilon: f64) -> f64 {
     0.5 * (lo + hi)
 }
 
+/// `K(q; x)` of the paper: minus the derivative in `q` of the group's profile
+/// log-likelihood given `log S(x) = q`.
+///
+/// A group with nobody left at risk is not a special case. Its `-n` is zero, so
+/// it can still be pushed below its Kaplan–Meier value for free, but raising it
+/// above that value still costs likelihood.
 fn k_of_q_x(gd: &GroupData, q: f64, x: f64, epsilon: f64) -> f64 {
     let n = n_at_risk(gd, x);
     let m = m_events(gd, x);
 
-    if n <= 0 {
-        return 0.0;
-    }
     if m == 0 {
         return -(n as f64);
     }
@@ -166,54 +180,45 @@ fn qstar_unrestricted(gd: &GroupData, x: f64) -> f64 {
     if m == 0 { 0.0 } else { gd.cum_log_surv[m - 1] }
 }
 
-fn block_q_hat(
-    gds: &[GroupData],
-    active: &[usize],
-    index_start: usize,
-    index_end: usize,
-    x: f64,
-    epsilon: f64,
-) -> f64 {
-    let block = &active[index_start..index_end];
-
-    let any_events = block
-        .iter()
-        .any(|&i| m_events(&gds[i], x) > 0 && n_at_risk(&gds[i], x) > 0);
+/// Common `log S(x)` of a pooled block: the largest root `q <= 0` of the
+/// nondecreasing `sum_g K_g(q; x)`.
+///
+/// The root need not be unique: the sum is zero on a whole half-line when every
+/// group in the block was censored out before `x`. The largest root is the one
+/// that moves those groups least from their Kaplan–Meier values.
+fn block_q_hat(block: &[GroupData], x: f64, epsilon: f64) -> f64 {
+    let any_events = block.iter().any(|gd| m_events(gd, x) > 0);
     if !any_events {
         return 0.0;
     }
 
-    let sum_k = |q: f64| -> f64 {
-        block
-            .iter()
-            .map(|&i| k_of_q_x(&gds[i], q, x, epsilon))
-            .sum()
-    };
+    let sum_k = |q: f64| -> f64 { block.iter().map(|gd| k_of_q_x(gd, q, x, epsilon)).sum() };
 
     let qmin = block
         .iter()
-        .map(|&i| qstar_unrestricted(&gds[i], x))
+        .map(|gd| qstar_unrestricted(gd, x))
         .fold(f64::INFINITY, f64::min);
 
     let mut lo = if qmin.is_finite() { qmin - 1.0 } else { -1.0 };
     let mut s_lo = sum_k(lo);
     for _ in 0..80 {
-        if s_lo < 0.0 {
+        if s_lo <= 0.0 {
             break;
         }
         lo *= 2.0;
         s_lo = sum_k(lo);
     }
-    if s_lo >= 0.0 {
-        return 0.0;
+    if s_lo > 0.0 {
+        // The likelihood keeps improving as S(x) falls, so S(x) = 0.
+        return f64::NEG_INFINITY;
     }
 
     let mut hi = 0.0_f64;
-    while hi - lo >= epsilon {
+    while hi - lo >= bracket_tolerance(epsilon, lo, hi, 1.0) {
         let mid = 0.5 * (lo + hi);
         let s_mid = sum_k(mid);
         let s_mid = if s_mid.is_finite() { s_mid } else { 1.0 };
-        if s_mid < 0.0 {
+        if s_mid <= 0.0 {
             lo = mid;
         } else {
             hi = mid;
@@ -231,7 +236,11 @@ struct PavaBlock {
 }
 
 /// Run the pool-adjacent-violators algorithm at one time point.
-/// Returns `Some(log_S_column)` when at least one group is active, else `None`.
+/// Returns `Some(log_S_column)` when at least one group is at risk, else `None`.
+///
+/// Every group takes part in the pooling, including those with nobody left at
+/// risk: their data still constrain the other groups. Only their own entries are
+/// left NaN, as the estimator of a group is defined up to its last observation.
 fn process_timepoint(
     x: f64,
     gds: &[GroupData],
@@ -239,26 +248,16 @@ fn process_timepoint(
     qstar_col: &[f64],
     epsilon: f64,
 ) -> Option<Vec<f64>> {
-    let active: Vec<usize> = n_col
-        .iter()
-        .enumerate()
-        .filter(|&(_, &n)| n > 0)
-        .map(|(i, _)| i)
-        .collect();
-
-    if active.is_empty() {
+    if n_col.iter().all(|&n| n <= 0) {
         return None;
     }
 
-    let n_groups = n_col.len();
-    let mut log_s = vec![f64::NAN; n_groups];
-
     let mut blocks: Vec<PavaBlock> = Vec::new();
-    for (pos, &i) in active.iter().enumerate() {
+    for (group, &q) in qstar_col.iter().enumerate() {
         blocks.push(PavaBlock {
-            lo: pos,
-            hi: pos,
-            q: qstar_col[i],
+            lo: group,
+            hi: group,
+            q,
         });
 
         while blocks.len() >= 2 {
@@ -268,17 +267,20 @@ fn process_timepoint(
                 let b1 = blocks.pop().unwrap();
                 let lo = b1.lo;
                 let hi = b2.hi;
-                let qhat = block_q_hat(gds, &active, lo, hi + 1, x, epsilon);
-                blocks.push(PavaBlock { lo, hi, q: qhat });
+                let q = block_q_hat(&gds[lo..=hi], x, epsilon);
+                blocks.push(PavaBlock { lo, hi, q });
             } else {
                 break;
             }
         }
     }
 
+    let mut log_s = vec![f64::NAN; n_col.len()];
     for b in &blocks {
-        for pos in b.lo..=b.hi {
-            log_s[active[pos]] = b.q;
+        for group in b.lo..=b.hi {
+            if n_col[group] > 0 {
+                log_s[group] = b.q;
+            }
         }
     }
 
@@ -353,19 +355,21 @@ fn prep_group_data(tg: &[f64], eg: &[bool]) -> GroupData {
 /// \( S_1(t) \ge S_2(t) \ge \cdots \ge S_C(t) \) for all \( t \),
 ///
 /// where groups come from mapping each `x[i]` to its closest value in
-/// `centers`.
+/// `centers`. Responses are thus stochastically *decreasing* in `x`.
 ///
 /// Returns a [`ParkFitResult`] whose `fit` field stores
 /// \( \hat F(t \mid \text{bucket}) = 1 - \hat S(t) \) in row-major layout
-/// `(n_buckets, n_times)`.
+/// `(n_buckets, n_times)`. The CDF of a bucket is NaN after its last observation,
+/// unless it has reached one by then.
 ///
 /// # Arguments
 ///
 /// * `x`        – covariate value for each observation.
 /// * `time`     – observed event / censoring time.
 /// * `event`    – event indicator (`true` = event, `false` = censored).
-/// * `centers`  – grouping centers (sorted ascending). If `None`, `unique(x)` is used.
-/// * `epsilon`  – bisection tolerance (e.g. `1e-6`).
+/// * `centers`  – grouping centers (strictly increasing). If `None`, evenly spaced
+///   quantiles of `x` are used, see [`default_centers`].
+/// * `epsilon`  – bisection tolerance (e.g. `1e-6`), positive and finite.
 /// * `parallel` – use rayon parallelism over time points.
 pub fn fit_park(
     x: &[f64],
@@ -490,7 +494,9 @@ pub fn fit_park(
         *v = v.clamp(0.0, 1.0);
     }
 
-    // cumulative max along time axis (NaN propagates, matching np.maximum)
+    // cumulative max along time axis (NaN propagates, matching np.maximum). The
+    // estimator is monotone in time already (Theorem 2 of the paper), so this
+    // only absorbs round-off of order `epsilon`.
     for gi in 0..n_buckets {
         let base = gi * n_times;
         for ti in 1..n_times {
@@ -539,6 +545,9 @@ pub fn fit_park(
 
 /// Place kernel centers at evenly-spaced quantiles of `x`,
 /// with the number of buckets derived from `default_bw`.
+///
+/// Returns strictly increasing centers: several quantiles coincide when `x` has
+/// ties, and repeated centers would split one bucket in two.
 fn default_centers(x: &[f64]) -> Vec<f64> {
     let bw = default_bw(x);
     let bin_width = (6_f64 / PI.powf(0.5)).powf(1.0 / 3.0) * bw;
@@ -557,14 +566,18 @@ fn default_centers(x: &[f64]) -> Vec<f64> {
     let mut sorted = x.to_vec();
     sorted.sort_unstable_by(f64::total_cmp);
 
-    centers_quantile_space
+    let mut centers: Vec<f64> = centers_quantile_space
         .iter()
         .map(|&q| quantile_linear(&sorted, q))
-        .collect()
+        .collect();
+    centers.dedup();
+    centers
 }
 
 /// Linearly-interpolated quantile on a **sorted** slice,
-/// where `q` is in \[0, 1\].  Matches NumPy's default `method="linear"`.
+/// where `q` is in \[0, 1\].  Matches NumPy's default `method="linear"`,
+/// including how it interpolates: the result is exact between equal values and
+/// nondecreasing in `q`, which `a * (1 - t) + b * t` is not.
 fn quantile_linear(sorted: &[f64], q: f64) -> f64 {
     debug_assert!(!sorted.is_empty());
     let rank = q * (sorted.len() - 1) as f64;
@@ -574,7 +587,12 @@ fn quantile_linear(sorted: &[f64], q: f64) -> f64 {
     if hi >= sorted.len() {
         sorted[lo]
     } else {
-        sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+        let (a, b) = (sorted[lo], sorted[hi]);
+        if frac < 0.5 {
+            a + (b - a) * frac
+        } else {
+            b - (b - a) * (1.0 - frac)
+        }
     }
 }
 
@@ -595,8 +613,8 @@ fn default_bw(x: &[f64]) -> f64 {
     let mut sorted = x.to_vec();
     sorted.sort_unstable_by(f64::total_cmp);
 
-    let q25 = percentile_linear(&sorted, 25.0);
-    let q75 = percentile_linear(&sorted, 75.0);
+    let q25 = quantile_linear(&sorted, 0.25);
+    let q75 = quantile_linear(&sorted, 0.75);
     let iqr = q75 - q25;
 
     // robust scale estimate
@@ -610,19 +628,4 @@ fn default_bw(x: &[f64]) -> f64 {
     };
 
     0.9 * s * nf.powf(-0.2)
-}
-
-/// Linearly-interpolated percentile on a **sorted** slice,
-/// matching NumPy's default `method="linear"`.
-fn percentile_linear(sorted: &[f64], pct: f64) -> f64 {
-    debug_assert!(!sorted.is_empty());
-    let rank = pct / 100.0 * (sorted.len() - 1) as f64;
-    let lo = rank.floor() as usize;
-    let hi = lo + 1;
-    let frac = rank - lo as f64;
-    if hi >= sorted.len() {
-        sorted[lo]
-    } else {
-        sorted[lo] * (1.0 - frac) + sorted[hi] * frac
-    }
 }
