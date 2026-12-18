@@ -94,20 +94,31 @@ jobs:
           uv run --no-sync mypy src/isodistrreg
 
   test_python_package:
-    name: Test Python package
+    name: Test Python package (${{ matrix.python }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The abi3 build, and the abi3t build on free-threaded Python.
+        python: ["3.13", "3.15t"]
+    env:
+      # Overrides bindings/python/.python-version.
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-${{ matrix.python }}
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: bindings/python/uv.lock
       - name: cargo test
+        if: matrix.python == '3.13'  # independent of the interpreter
         working-directory: bindings/python
         run: cargo test --all-features
       - name: pytest
@@ -137,14 +148,19 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # Two wheels per platform, one maturin run each (given both interpreters at once,
+  # maturin 1.16 builds a version-specific cp313 wheel instead of the abi3 one):
+  #   abi3:  cp313-abi3        CPython 3.13 and 3.14
+  #   abi3t: cp315-abi3.abi3t  CPython 3.15+, GIL-enabled and free-threaded
   build_python_wheels:
-    name: Build wheel (${{ matrix.target }})
+    name: Build wheel (${{ matrix.platform.target }}, ${{ matrix.abi }})
     needs: test_python_package
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        abi: [abi3, abi3t]
+        platform:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             manylinux: "2_34"
@@ -157,24 +173,42 @@ jobs:
             target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+        include:
+          - abi: abi3
+            python: "3.13"
+            smoke-test: "3.13 3.14"
+          - abi: abi3t
+            python: "3.15"
+            smoke-test: "3.15 3.15t"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
-          target: ${{ matrix.target }}
+          target: ${{ matrix.platform.target }}
           working-directory: bindings/python
-          manylinux: ${{ matrix.manylinux || 'auto' }}
-          args: --release --out ${{ github.workspace }}/dist
+          manylinux: ${{ matrix.platform.manylinux || 'auto' }}
+          # Linux builds run in the manylinux container, with its own python3.X.
+          args: >-
+            --release --out ${{ github.workspace }}/dist
+            -i ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }}
           sccache: "true"
           # Without it, host builds (macOS, Windows) use the runner image's Rust.
           rust-toolchain: stable
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Smoke test
+        # On the oldest and newest interpreter the wheel is for.
+        shell: bash
+        run: |
+          for py in ${{ matrix.smoke-test }}; do
+            uv run --no-project --python "$py" --with dist/*.whl python -c 'import isodistrreg'
+          done
       - uses: actions/upload-artifact@v7
         with:
-          name: python-wheel-${{ matrix.target }}
+          name: python-wheel-${{ matrix.platform.target }}-${{ matrix.abi }}
           path: dist/*.whl
           if-no-files-found: error
 
@@ -207,7 +241,7 @@ jobs:
       - name: Smoke test + version consistency
         shell: bash
         run: |
-          WHEEL=$(ls dist/*linux*x86_64.whl 2>/dev/null || ls dist/*.whl | head -1)
+          WHEEL=$(ls dist/*-cp313-abi3-manylinux*_x86_64.whl)
           echo "$WHEEL"
           uv run --no-project --with "$WHEEL" python -c "import isodistrreg; print('IDR:', isodistrreg.IDR); print('Import OK')"
           INSTALLED_VERSION=$(uv run --no-project --with "$WHEEL" python -c "import isodistrreg; print(isodistrreg.__version__)")

@@ -13,9 +13,10 @@ README](https://github.com/AlexanderHenzi/isodistrreg) for background.
 pip install isodistrreg
 ```
 
-Pre-built wheels are provided for Linux, macOS, and Windows on CPython 3.13+.
-On other platforms pip builds from the source distribution, which requires a
-[Rust toolchain](https://rustup.rs).
+Pre-built wheels are provided for Linux, macOS, and Windows on CPython 3.13+,
+and on free-threaded CPython 3.15+, where a fitted `IDR` can be shared between
+threads. On other platforms (and on free-threaded 3.14) pip builds from the
+source distribution, which requires a [Rust toolchain](https://rustup.rs).
 
 The scikit-learn–compatible estimator is available through an optional extra:
 
