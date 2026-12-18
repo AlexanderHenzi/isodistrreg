@@ -18,8 +18,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # "extension-module" tells pyo3 we want to build an extension module (skips linking against libpython.so)
-# "abi3-py313" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.13
-pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py313", "either"] }
+# pyo3 picks the stable ABI from the interpreter it builds against: "abi3-py313" for
+# 3.13 and 3.14, "abi3t-py315" (PEP 803; free-threaded Python loads it too) for 3.15+.
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py313", "abi3t-py315", "either"] }
 numpy = "0.30.0"
 isodistrreg = { workspace = true, features = ["parallel", "partial-order", "serde", "subagging"] }
 num-traits = "0.2.19"

@@ -42,13 +42,15 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # Two wheels per platform, abi3 and abi3t: see build_python_wheels in ci.yml.
   build_wheels:
-    name: Build wheel (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    name: Build wheel (${{ matrix.platform.target }}, ${{ matrix.abi }})
+    runs-on: ${{ matrix.platform.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        abi: [abi3, abi3t]
+        platform:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             manylinux: "2_34"
@@ -61,24 +63,31 @@ jobs:
             target: aarch64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+        include:
+          - abi: abi3
+            python: "3.13"
+          - abi: abi3t
+            python: "3.15"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
-          target: ${{ matrix.target }}
+          target: ${{ matrix.platform.target }}
           working-directory: bindings/python
-          manylinux: ${{ matrix.manylinux || 'auto' }}
-          args: --release --out ${{ github.workspace }}/dist
+          manylinux: ${{ matrix.platform.manylinux || 'auto' }}
+          args: >-
+            --release --out ${{ github.workspace }}/dist
+            -i ${{ runner.os == 'Linux' && format('python{0}', matrix.python) || 'python' }}
           sccache: "true"
           # Without it, host builds (macOS, Windows) use the runner image's Rust.
           rust-toolchain: stable
       - uses: actions/upload-artifact@v7
         with:
-          name: release-wheel-${{ matrix.target }}
+          name: release-wheel-${{ matrix.platform.target }}-${{ matrix.abi }}
           path: dist/*.whl
           if-no-files-found: error
 
