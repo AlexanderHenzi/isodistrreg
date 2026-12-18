@@ -13,6 +13,8 @@ requires-python = ">=3.13"
 classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
     "Programming Language :: Rust",
     "Development Status :: 4 - Beta",
     "Operating System :: OS Independent",
@@ -60,7 +62,7 @@ python-packages = ["isodistrreg"]
 python-source = "src"
 
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin>=1.14,<2.0"]  # 1.14: abi3t wheels (PEP 803) for Python 3.15+
 build-backend = "maturin"
 
 [tool.uv]

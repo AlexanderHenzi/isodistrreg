@@ -12,5 +12,6 @@ wheels/
 .venv
 
 # Build outputs
-src/isodistrreg/_core.abi3.so
+# Editable builds: _core.abi3.so (3.13, 3.14) or _core.abi3t-<platform>.so (3.15+)
+src/isodistrreg/_core.*.so
 

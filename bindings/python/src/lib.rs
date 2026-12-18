@@ -26,6 +26,7 @@ use numpy::{
     PyUntypedArrayMethods, dtype,
 };
 use pyo3::exceptions::{PyException, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple, PyType};
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::mem;
 use std::ops::Deref;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 /// Isotonic distributional regression (IDR) model.
 ///
@@ -122,7 +123,9 @@ use std::sync::{Mutex, OnceLock};
 /// ValueError
 ///     If inputs have incompatible shapes or invalid values.
 #[allow(clippy::upper_case_acronyms)]
-#[pyclass(module = "isodistrreg._core")]
+// Frozen: a fit never changes once built, so threads can share one without locking, and
+// the zero-copy `X`/`thresholds` arrays can borrow its buffers (see `readonly_view`).
+#[pyclass(module = "isodistrreg._core", frozen)]
 struct IDR {
     inner: FitImpl,
 }
@@ -558,13 +561,35 @@ where
     }
 }
 
-/// Zero-copy NumPy view over the typed covariate buffer of a `Fit<X, Y>`. Used by the
-/// `X` getter — the storage already matches the user's input dtype, so no narrowing.
+/// Expose `view`, which borrows from the fit inside `owner`, as a read-only NumPy array
+/// without copying.
 #[allow(unsafe_code)]
+fn readonly_view<'py, T: Element, D: Dimension>(
+    view: ArrayView<'_, T, D>,
+    owner: &Bound<'py, IDR>,
+) -> PyResult<Bound<'py, PyUntypedArray>> {
+    // SAFETY: the data lives inside `owner`, and `IDR` is frozen, so Rust never mutates or
+    // reallocates it. `owner` becomes the array's base, so Python keeps it alive as long as
+    // the array. Python cannot write through the array either: it is made read-only below,
+    // before Python sees it, and NumPy refuses to make it writeable again, as it does not
+    // own its data and its base exports no writeable buffer.
+    let array = unsafe { PyArray::borrow_from_array(&view, owner.clone().into_any()) };
+    // NumPy's own flag, not rust-numpy's `make_nonwriteable`: that takes an exclusive borrow
+    // in a process-wide tracker, and panics with `AlreadyBorrowed` while another thread
+    // holds a borrow of the same data, be it a method running on `fit.X` or, on
+    // free-threaded Python, another read of `X`.
+    let py = owner.py();
+    array
+        .getattr(intern!(py, "flags"))?
+        .setattr(intern!(py, "writeable"), false)?;
+    Ok(array.as_untyped().clone())
+}
+
+/// The covariates of a fit, in the user's input dtype.
 fn x_view<'py, X: Float + Element, Y: Float>(
     fit: &Fit<X, Y>,
     this: &Bound<'py, IDR>,
-) -> Bound<'py, PyArrayDyn<X>> {
+) -> PyResult<Bound<'py, PyUntypedArray>> {
     let view = match fit {
         Fit::Partial(fit) => {
             let d = fit.covariate_groups.dimension;
@@ -581,24 +606,19 @@ fn x_view<'py, X: Float + Element, Y: Float>(
             .unwrap()
             .into_dyn(),
     };
-    // SAFETY: data lives inside `this` and won't be reallocated. We set the pyclass `this`
-    // as the base; Python keeps `this` alive while the NumPy array exists.
-    unsafe { PyArrayDyn::borrow_from_array(&view, this.clone().into_any()) }
+    readonly_view(view, this)
 }
 
-/// Zero-copy NumPy view over the typed threshold buffer of a `Fit<X, Y>`.
-#[allow(unsafe_code)]
+/// The response thresholds of a fit, in the user's input dtype.
 fn thresholds_view<'py, X: Float, Y: Float + Element>(
     fit: &Fit<X, Y>,
     this: &Bound<'py, IDR>,
-) -> Bound<'py, PyArray1<Y>> {
-    let slice: &[Y] = match fit {
+) -> PyResult<Bound<'py, PyUntypedArray>> {
+    let thresholds: &[Y] = match fit {
         Fit::Partial(fit) => &fit.thresholds,
         Fit::Total { fit, .. } => &fit.thresholds,
     };
-    let view = ArrayView1::from_shape(slice.len(), slice).unwrap();
-    // SAFETY: as above.
-    unsafe { PyArray1::borrow_from_array(&view, this.clone().into_any()) }
+    readonly_view(ArrayView1::from(thresholds), this)
 }
 
 /// Body of `quantile`. Returns an f64 array (consistent with the existing Python API).
@@ -1178,31 +1198,8 @@ impl IDR {
     /// 2-D array with one column. For multivariate models this is a 2-D
     /// array of shape ``(n_unique, d)``.
     #[getter]
-    fn X<'py>(
-        this: Bound<'py, Self>,
-    ) -> Either<Bound<'py, PyArrayDyn<f64>>, Bound<'py, PyArrayDyn<f32>>> {
-        // Build a zero-copy view over the typed covariate buffer (storage matches the
-        // user's input dtype) and expose it as a read-only NumPy array.
-        match &this.borrow().inner {
-            FitImpl::F64F64(_) | FitImpl::F64F32(_) => {
-                let arr = match &this.borrow().inner {
-                    FitImpl::F64F64(f) => x_view(f, &this),
-                    FitImpl::F64F32(f) => x_view(f, &this),
-                    _ => unreachable!(),
-                };
-                arr.readwrite().make_nonwriteable();
-                Either::Left(arr)
-            }
-            FitImpl::F32F32(_) | FitImpl::F32F64(_) => {
-                let arr = match &this.borrow().inner {
-                    FitImpl::F32F32(f) => x_view(f, &this),
-                    FitImpl::F32F64(f) => x_view(f, &this),
-                    _ => unreachable!(),
-                };
-                arr.readwrite().make_nonwriteable();
-                Either::Right(arr)
-            }
-        }
+    fn X<'py>(this: Bound<'py, Self>) -> PyResult<Bound<'py, PyUntypedArray>> {
+        dispatch_dtype!(&this.get().inner, fit => x_view(fit, &this))
     }
 
     /// The unique training response thresholds (read-only).
@@ -1210,29 +1207,8 @@ impl IDR {
     /// A sorted 1-D array of the distinct response values observed during
     /// training. These are the points at which ``cdf`` returns values.
     #[getter]
-    fn thresholds<'py>(
-        this: Bound<'py, Self>,
-    ) -> Either<Bound<'py, PyArray1<f64>>, Bound<'py, PyArray1<f32>>> {
-        match &this.borrow().inner {
-            FitImpl::F32F64(_) | FitImpl::F64F64(_) => {
-                let arr = match &this.borrow().inner {
-                    FitImpl::F32F64(f) => thresholds_view(f, &this),
-                    FitImpl::F64F64(f) => thresholds_view(f, &this),
-                    _ => unreachable!(),
-                };
-                arr.readwrite().make_nonwriteable();
-                Either::Left(arr)
-            }
-            FitImpl::F32F32(_) | FitImpl::F64F32(_) => {
-                let arr = match &this.borrow().inner {
-                    FitImpl::F32F32(f) => thresholds_view(f, &this),
-                    FitImpl::F64F32(f) => thresholds_view(f, &this),
-                    _ => unreachable!(),
-                };
-                arr.readwrite().make_nonwriteable();
-                Either::Right(arr)
-            }
-        }
+    fn thresholds<'py>(this: Bound<'py, Self>) -> PyResult<Bound<'py, PyUntypedArray>> {
+        dispatch_dtype!(&this.get().inner, fit => thresholds_view(fit, &this))
     }
 
     fn __repr__(&self) -> String {
@@ -1457,21 +1433,22 @@ impl ProgressTracker for KdamProgress {
     }
 }
 
-/// Detect a Jupyter / IPython kernel and switch kdam into widget rendering mode the first
-/// time we observe one in the current process. Without this, kdam falls back to `\r`-based
-/// stderr output which renders as a wall of duplicate lines in notebooks.
+/// Switch kdam into widget rendering mode inside a Jupyter / IPython kernel. Without this,
+/// kdam falls back to `\r`-based stderr output which renders as a wall of duplicate lines in
+/// notebooks.
+///
+/// Deliberately not cached in a `OnceLock`: threads waiting on one while another runs the
+/// check (Python code) deadlock, holding the GIL or blocking a free-threaded stop-the-world
+/// pause. The check is a dict lookup, and `set_notebook` an idempotent atomic store.
 fn ensure_notebook_mode_set(py: Python) {
-    static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
-        let in_jupyter = py
-            .import("sys")
-            .and_then(|sys| sys.getattr("modules"))
-            .and_then(|m| m.contains("ipykernel"))
-            .unwrap_or(false);
-        if in_jupyter {
-            kdam::set_notebook(true);
-        }
-    });
+    let in_jupyter = py
+        .import("sys")
+        .and_then(|sys| sys.getattr("modules"))
+        .and_then(|m| m.contains("ipykernel"))
+        .unwrap_or(false);
+    if in_jupyter {
+        kdam::set_notebook(true);
+    }
 }
 
 fn finalize<T: numpy::Element>(
