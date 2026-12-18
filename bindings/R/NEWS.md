@@ -9,6 +9,8 @@
   `PanicException: AlreadyBorrowed` while another thread passed the array to a
   method, as in `fit.predict(fit.X)`, and on free-threaded Python while other
   threads read it too.
+* Python: the first fits with `progress=True` in a process, started from several
+  threads at once, could deadlock.
 
 # isodistrreg 0.6.1
 
