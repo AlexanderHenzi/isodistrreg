@@ -34,7 +34,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::mem;
 use std::ops::Deref;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 /// Isotonic distributional regression (IDR) model.
 ///
@@ -1433,21 +1433,22 @@ impl ProgressTracker for KdamProgress {
     }
 }
 
-/// Detect a Jupyter / IPython kernel and switch kdam into widget rendering mode the first
-/// time we observe one in the current process. Without this, kdam falls back to `\r`-based
-/// stderr output which renders as a wall of duplicate lines in notebooks.
+/// Switch kdam into widget rendering mode inside a Jupyter / IPython kernel. Without this,
+/// kdam falls back to `\r`-based stderr output which renders as a wall of duplicate lines in
+/// notebooks.
+///
+/// Deliberately not cached in a `OnceLock`: threads waiting on one while another runs the
+/// check (Python code) deadlock, holding the GIL or blocking a free-threaded stop-the-world
+/// pause. The check is a dict lookup, and `set_notebook` an idempotent atomic store.
 fn ensure_notebook_mode_set(py: Python) {
-    static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
-        let in_jupyter = py
-            .import("sys")
-            .and_then(|sys| sys.getattr("modules"))
-            .and_then(|m| m.contains("ipykernel"))
-            .unwrap_or(false);
-        if in_jupyter {
-            kdam::set_notebook(true);
-        }
-    });
+    let in_jupyter = py
+        .import("sys")
+        .and_then(|sys| sys.getattr("modules"))
+        .and_then(|m| m.contains("ipykernel"))
+        .unwrap_or(false);
+    if in_jupyter {
+        kdam::set_notebook(true);
+    }
 }
 
 fn finalize<T: numpy::Element>(

@@ -5,6 +5,7 @@ extension at the same time. With the GIL, threads only overlap while one of them
 runs without it, as fits and predictions do.
 """
 
+import subprocess
 import sys
 import sysconfig
 import threading
@@ -110,3 +111,45 @@ def test_concurrent_fits_match_serial(data, kind):
     expected = IDR(y, X).predict(X)
     for actual in run_concurrently(lambda: IDR(y, X).predict(X), repeat=2):
         np.testing.assert_array_equal(actual, expected)
+
+
+PROGRESS_FITS = """
+import builtins, gc, threading, time
+import numpy as np
+from isodistrreg import IDR
+
+real_import = builtins.__import__
+
+def slow_import(name, *args, **kwargs):
+    if name == "sys":
+        time.sleep(0.2)  # releases the GIL
+        gc.collect()  # stops the world on free-threaded Python
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = slow_import
+barrier = threading.Barrier(4)
+
+def fit():
+    barrier.wait()
+    IDR(np.arange(50.0), np.arange(50.0), progress=True)
+
+threads = [threading.Thread(target=fit) for _ in range(4)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+"""
+
+
+def test_concurrent_progress_fits_do_not_deadlock():
+    # With a progress bar, a fit first checks for Jupyter, which runs `import sys`. No
+    # thread may wait for another's check while attached to the interpreter: Python code
+    # in the check that releases the GIL or stops the world (here a slow import hook, to
+    # widen the window) would deadlock the process. A subprocess, so that a hang fails
+    # the test instead of the test run.
+    subprocess.run(
+        [sys.executable, "-c", PROGRESS_FITS],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
