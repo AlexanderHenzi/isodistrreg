@@ -331,6 +331,9 @@ def test_x_view_is_zero_copy_and_readonly():
     view = fit.X
     assert view.dtype == np.float32
     assert not view.flags.writeable
+    # It stays read-only: the fit shares this buffer with every other view and thread.
+    with pytest.raises(ValueError):
+        view.flags.writeable = True
     # The view's data pointer is stable across re-reads (zero-copy).
     view2 = fit.X
     assert view.ctypes.data == view2.ctypes.data
@@ -343,6 +346,9 @@ def test_thresholds_view_is_zero_copy_and_readonly():
     view = fit.thresholds
     assert view.dtype == np.float32
     assert not view.flags.writeable
+    # It stays read-only: the fit shares this buffer with every other view and thread.
+    with pytest.raises(ValueError):
+        view.flags.writeable = True
     view2 = fit.thresholds
     assert view.ctypes.data == view2.ctypes.data
 
