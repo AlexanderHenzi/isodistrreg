@@ -1,3 +1,10 @@
+# isodistrreg (development version)
+
+* Python: reading `X` or `thresholds` could fail with
+  `PanicException: AlreadyBorrowed` while another thread passed the array to a
+  method, as in `fit.predict(fit.X)`, and on free-threaded Python while other
+  threads read it too.
+
 # isodistrreg 0.6.1
 
 * Python: censored outcomes can be passed as one structured (time, event) array.
