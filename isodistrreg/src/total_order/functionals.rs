@@ -547,7 +547,6 @@ mod test {
     };
     use approx::assert_relative_eq;
     use itertools::izip;
-    use std::panic;
 
     #[test]
     fn test_variance_trivial() {
