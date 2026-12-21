@@ -145,6 +145,23 @@ def test_input_dtype_2d_X_preserved():
     assert fit.thresholds.dtype == np.float32
 
 
+def test_fortran_ordered_X_is_read_by_rows():
+    # pandas' `df[cols].to_numpy()` and `X.T` give Fortran-ordered (column-major)
+    # matrices; their rows must reach the core intact, not the raw memory order.
+    X = np.array([[1.0, 10.0], [2.0, 30.0], [3.0, 20.0], [4.0, 40.0]])
+    y = np.array([2.0, 1.0, 4.0, 3.0])
+    X_fortran = np.asfortranarray(X)
+    assert X_fortran.flags.f_contiguous and not X_fortran.flags.c_contiguous
+
+    reference = IDR(y, X)
+    fit = IDR(y, X_fortran)
+    np.testing.assert_array_equal(fit.X, X)
+    np.testing.assert_array_equal(fit.cdf(X), reference.cdf(X))
+
+    rebuilt = IDR.from_cdfs(reference.cdf(X), X_fortran, reference.thresholds)
+    np.testing.assert_array_equal(rebuilt.X, X)
+
+
 def test_input_dtype_survives_pickle():
     # Round-tripping through pickle preserves the dtype tag.
     import pickle
