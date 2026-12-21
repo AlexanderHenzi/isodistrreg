@@ -17,6 +17,23 @@ def test_isotonic_regression(X, y, w, expected):
     assert np.allclose(result, expected)
 
 
+def test_memory_layout_does_not_change_the_fit():
+    # Rows 2 and 3 are incomparable, so only the pair (2, 4) is pooled. Read in memory
+    # order, the Fortran-ordered matrix would be a chain with a different fit.
+    X = np.array([[1.0, 10.0], [2.0, 30.0], [3.0, 20.0], [4.0, 40.0]])
+    y = np.array([1.0, 4.0, 2.0, 3.0])
+    expected = [1.0, 3.5, 2.0, 3.5]
+    np.testing.assert_allclose(isotonic_regression(y, X), expected)
+
+    X_fortran = np.asfortranarray(X)
+    assert X_fortran.flags.f_contiguous and not X_fortran.flags.c_contiguous
+    np.testing.assert_allclose(isotonic_regression(y, X_fortran), expected)
+
+    X_reversed, y_reversed = X[::-1].copy()[::-1], y[::-1].copy()[::-1]
+    assert not X_reversed.flags.c_contiguous and not y_reversed.flags.c_contiguous
+    np.testing.assert_allclose(isotonic_regression(y_reversed, X_reversed), expected)
+
+
 def test_broadcasting():
     # 1-dim index covariate
     assert isotonic_regression(np.arange(10), sample_weight=1.0).shape == (10,)
