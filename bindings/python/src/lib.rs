@@ -2795,14 +2795,23 @@ fn maybe_allocate_view<'a, A: Copy, D: Dimension + 'a>(
     })
 }
 
+/// The elements of `array` as a slice in row-major (C) order.
+///
+/// Zero-copy only for a C-contiguous array. rust-numpy's `as_slice` also accepts a
+/// Fortran-contiguous one and returns its column-major memory, which would hand a 2-D
+/// covariate matrix to the core with its rows scrambled. Every other layout is copied in
+/// logical order.
 fn maybe_allocate<'a, T: Copy + Element, D: Dimension>(
     array: &'a PyReadonlyArray<'_, T, D>,
     storage: &'a mut Option<Vec<T>>,
 ) -> &'a [T] {
-    array.as_slice().unwrap_or_else(|_| {
-        *storage = Some(array.as_array().into_iter().copied().collect());
-        storage.as_deref().unwrap()
-    })
+    if array.is_c_contiguous()
+        && let Ok(slice) = array.as_slice()
+    {
+        return slice;
+    }
+    *storage = Some(array.as_array().into_iter().copied().collect());
+    storage.as_deref().unwrap()
 }
 
 /// Isotonic distributional regression (IDR) is a powerful nonparametric technique
