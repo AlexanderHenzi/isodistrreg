@@ -30,6 +30,7 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple, PyType};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::mem;
@@ -246,14 +247,10 @@ fn predict_of<X: Float, Y: Float>(
         }
         (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
             let (_, out_shape) = shape.split_last().unwrap();
-            let mut storage = None;
             let result = cov
                 .rows()
                 .into_iter()
-                .map(|row| {
-                    let slice = maybe_allocate_view(&row, &mut storage);
-                    fit.mean(slice)
-                })
+                .map(|row| fit.mean(&row_major(row)))
                 .collect();
             Ok(ArrayD::from_shape_vec(IxDyn(out_shape), result).unwrap())
         }
@@ -300,10 +297,8 @@ fn cdf_of<X: Float, Y: Float>(
             let mut out_shape = base.to_vec();
             out_shape.push(fit.n_threshold());
             let mut result = Vec::with_capacity(out_shape.iter().product());
-            let mut storage = None;
             for row in cov.rows() {
-                let slice = maybe_allocate_view(&row, &mut storage);
-                result.extend(fit.cdf(slice));
+                result.extend(fit.cdf(&row_major(row)));
             }
             Ok(ArrayD::from_shape_vec(IxDyn(&out_shape), result).unwrap())
         }
@@ -364,15 +359,11 @@ fn cdf_at_of<X: Float, Y: Float>(
         }
         (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
             let (_, without_last) = cov.shape().split_last().unwrap();
-            let mut storage = None;
             let mut workspace = PredictionWorkspace::new();
             let flat: Vec<_> = cov
                 .rows()
                 .into_iter()
-                .map(|c| {
-                    let slice = maybe_allocate_view(&c, &mut storage);
-                    fit.interpolate_covariate_with_workspace(slice, &mut workspace)
-                })
+                .map(|c| fit.interpolate_covariate_with_workspace(&row_major(c), &mut workspace))
                 .collect();
             let cov_coords = ArrayD::from_shape_vec(IxDyn(without_last), flat).unwrap();
             let thr_coords = thr.map(|&t| fit.get_response_coordinate(t));
@@ -403,8 +394,7 @@ where
 {
     let x: AlignedArrayDyn<X> = x.extract()?;
     let y: AlignedArray1<Y> = y.extract()?;
-    let mut covariates_allocation = None;
-    let covariates = parse_covariates(&x, &mut covariates_allocation)?;
+    let covariates = parse_covariates(&x)?;
 
     let cdfs_array = cdfs.as_array();
     let thresholds_array = y.as_array();
@@ -460,7 +450,7 @@ where
     }
 
     let cdfs_flat: Vec<f32> = cdfs_array.iter().copied().collect();
-    let covariates_owned = covariates.slice.to_vec();
+    let covariates_owned = covariates.slice.into_owned();
 
     match covariates.dimension {
         0 => unreachable!(),
@@ -666,15 +656,11 @@ fn quantile_of<X: Float, Y: Float>(
         }
         (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
             let (_, without_last) = cov.shape().split_last().unwrap();
-            let mut storage = None;
             let mut workspace = PredictionWorkspace::new();
             let flat: Vec<_> = cov
                 .rows()
                 .into_iter()
-                .map(|c| {
-                    let slice = maybe_allocate_view(&c, &mut storage);
-                    fit.interpolate_covariate_with_workspace(slice, &mut workspace)
-                })
+                .map(|c| fit.interpolate_covariate_with_workspace(&row_major(c), &mut workspace))
                 .collect();
             let cov_interpolated = ArrayD::from_shape_vec(IxDyn(without_last), flat).unwrap();
             execute(cov_interpolated, prb, upper, &fit.thresholds)
@@ -723,24 +709,16 @@ where
     let x: AlignedArrayDyn<X> = x.extract()?;
     let sample_weight: Option<AlignedArray1<W>> = sample_weight.map(|s| s.extract()).transpose()?;
 
-    let mut covariates_allocation = None;
-    let x_parsed = parse_covariates(&x, &mut covariates_allocation)?;
+    let x_parsed = parse_covariates(&x)?;
 
     if y.is_empty() {
         return Err(PyValueError::new_err("y is empty, need at least some data"));
     }
-    let mut responses_allocation = None;
-    let y_parsed = maybe_allocate(&y, &mut responses_allocation);
-
-    let mut observed_allocation = None;
-    let maybe_observed = y_observed
-        .as_ref()
-        .map(|array_like| maybe_allocate(array_like, &mut observed_allocation));
-
-    let mut weight_allocation = None;
+    let y_parsed = row_major(y.as_array());
+    let maybe_observed = y_observed.as_ref().map(|array| row_major(array.as_array()));
     let maybe_weights = sample_weight
         .as_ref()
-        .map(|array_like| maybe_allocate(array_like, &mut weight_allocation));
+        .map(|array| row_major(array.as_array()));
 
     let covariate_order = x_order
         .map(|orders| {
@@ -767,10 +745,10 @@ where
         match (x_parsed.dimension, covariate_order, settings) {
             (0, _, _) => unreachable!(),
             (1, None, Right(settings) | Both(_, settings)) => subagging::Fit::fit::<W>(
-                x_parsed.slice,
-                y_parsed,
-                maybe_observed,
-                maybe_weights,
+                &x_parsed.slice,
+                &y_parsed,
+                maybe_observed.as_deref(),
+                maybe_weights.as_deref(),
                 Increasing,
                 response_order,
                 decreasing,
@@ -785,10 +763,10 @@ where
                 let order =
                     covariate_groups.unwrap_or_else(|| CovariateGroups::empty(x_parsed.dimension));
                 subagging::Fit::fit::<W>(
-                    x_parsed.slice,
-                    y_parsed,
-                    maybe_observed,
-                    maybe_weights,
+                    &x_parsed.slice,
+                    &y_parsed,
+                    maybe_observed.as_deref(),
+                    maybe_weights.as_deref(),
                     order,
                     response_order,
                     decreasing,
@@ -1470,14 +1448,13 @@ fn broadcast(covariate: &[usize], other: &[usize]) -> Result<Vec<usize>, Error> 
 
 fn parse_covariates<'a, F: Float + Element>(
     covariates: &'a PyReadonlyArrayDyn<'_, F>,
-    storage: &'a mut Option<Vec<F>>,
 ) -> PyResult<Covariates<'a, F>> {
     match covariates.shape() {
         &[0] => Err(PyValueError::new_err(
             "covariates: Expected a non-empty array",
         )),
         &[n] => Ok(Covariates {
-            slice: maybe_allocate(covariates, storage),
+            slice: row_major(covariates.as_array()),
             n,
             dimension: 1,
             squeeze: true,
@@ -1489,7 +1466,7 @@ fn parse_covariates<'a, F: Float + Element>(
             "covariates: Expected a non-empty array",
         )),
         &[n, dimension] => Ok(Covariates {
-            slice: maybe_allocate(covariates, storage),
+            slice: row_major(covariates.as_array()),
             n,
             dimension,
             squeeze: false,
@@ -1504,8 +1481,8 @@ fn parse_covariates<'a, F: Float + Element>(
 /// Represents a 2d array.
 ///
 /// TODO: Replace with something from an existing library?
-struct Covariates<'a, F> {
-    slice: &'a [F],
+struct Covariates<'a, F: Clone> {
+    slice: Cow<'a, [F]>,
     n: usize,
     dimension: usize,
     squeeze: bool,
@@ -2056,11 +2033,10 @@ fn isotonic_multidim_covariate<'py>(
             if err.is_some() {
                 return;
             }
-            let (mut c_owned, mut r_owned, mut w_owned) = (None, None, None);
             let result = partial_order_regression(
-                get_slice(&c, &mut c_owned),
-                get_slice(&r, &mut r_owned),
-                get_slice(&w, &mut w_owned),
+                &row_major(c),
+                &row_major(r),
+                &row_major(w),
                 covariate_dimension,
                 decreasing,
             );
@@ -2164,17 +2140,19 @@ fn is_safe_view<T: Element, D>(array: &Bound<'_, PyArray<T, D>>) -> bool {
             .all(|stride| stride.unsigned_abs().is_multiple_of(align))
 }
 
-/// Borrow `array` for reading in a form ndarray may view.
+/// Borrow `array` for reading in the one memory layout the extension works with: native
+/// byte order, element-aligned and C-contiguous.
 ///
-/// Zero-copy when `array` already passes [`is_safe_view`], which is the common case.
-/// Otherwise NumPy materialises an aligned, C-contiguous copy at the same dtype. Field
-/// views into structured arrays are the typical unaligned input: `y["time"]` of a
-/// `[("time", "f8"), ("event", "?")]` record strides by the 9-byte record rather than
-/// by the 8-byte field, and lands its elements on odd addresses.
+/// Zero-copy when `array` already has that layout, which is the common case. Otherwise
+/// NumPy's `require` materialises a copy that does, at the same dtype, whatever the input
+/// is: Fortran-ordered (`df[cols].to_numpy()`, `X.T`), a strided or reversed slice, a
+/// byte-swapped array, or an unaligned field view into a structured array — `y["time"]` of
+/// a `[("time", "f8"), ("event", "?")]` record strides by the 9-byte record rather than by
+/// the 8-byte field, and lands its elements on odd addresses.
 fn readonly_aligned<'py, T: Element, D: Dimension>(
     array: &Bound<'py, PyArray<T, D>>,
 ) -> PyResult<PyReadonlyArray<'py, T, D>> {
-    if is_safe_view(array) {
+    if is_safe_view(array) && array.is_c_contiguous() {
         return Ok(array.try_readonly()?);
     }
     let py = array.py();
@@ -2183,7 +2161,7 @@ fn readonly_aligned<'py, T: Element, D: Dimension>(
         .getattr("require")?
         .call1((array, T::get_dtype(py), ("A", "C")))?
         .cast_into::<PyArray<T, D>>()?;
-    debug_assert!(is_safe_view(&copy));
+    debug_assert!(is_safe_view(&copy) && copy.is_c_contiguous());
     Ok(copy.try_readonly()?)
 }
 
@@ -2212,12 +2190,13 @@ fn reject_temporal(ob: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
-/// A NumPy array argument that ndarray may view in place.
+/// A NumPy array argument in the one memory layout the extension works with.
 ///
 /// Extracts like `PyArrayLike<T, D, AllowTypeChange>` — lists and arrays of another dtype
-/// are converted with NumPy's `asarray` — and then guarantees native byte order and
-/// element alignment through [`readonly_aligned`]. Every array argument of the extension
-/// is received as this type, so no code path can hand ndarray an unaligned pointer.
+/// are converted with NumPy's `asarray` — and then guarantees native byte order, element
+/// alignment and C-contiguity through [`readonly_aligned`]. Every array argument of the
+/// extension is received as this type, so no code path can hand ndarray an unaligned
+/// pointer, and none sees memory in any order but row-major.
 #[repr(transparent)]
 struct AlignedArray<'py, T: Element, D: Dimension>(PyReadonlyArray<'py, T, D>);
 
@@ -2741,27 +2720,22 @@ fn fit_park<'py>(
         return Err(PyValueError::new_err("epsilon must be positive and finite"));
     }
 
-    let mut storage = None;
-    let covariate = maybe_allocate(&x, &mut storage);
-    let mut storage = None;
-    let response = maybe_allocate(&y, &mut storage);
-    let mut storage = None;
-    let observed = maybe_allocate(&y_observed, &mut storage);
-    let mut storage = None;
-    let mut maybe_centers = None;
-    if let Some(centers) = &centers {
-        maybe_centers = Some(maybe_allocate(centers, &mut storage));
-    }
+    let covariate = row_major(x.as_array());
+    let response = row_major(y.as_array());
+    let observed = row_major(y_observed.as_array());
+    let maybe_centers = centers
+        .as_ref()
+        .map(|centers| row_major(centers.as_array()));
 
     let ParkFitResult {
         fit,
         bucket_centers,
         times,
     } = park::fit_park(
-        covariate,
-        response,
-        observed,
-        maybe_centers,
+        &covariate,
+        &response,
+        &observed,
+        maybe_centers.as_deref(),
         epsilon,
         parallel,
     );
@@ -2775,43 +2749,17 @@ fn fit_park<'py>(
     ))
 }
 
-fn get_slice<'a, D: Dimension>(
-    view: &'a ArrayView<f64, D>,
-    owned: &'a mut Option<Array<f64, D>>,
-) -> &'a [f64] {
-    view.as_slice().unwrap_or_else(|| {
-        *owned = Some(view.to_owned());
-        owned.as_ref().unwrap().as_slice().unwrap()
-    })
-}
-
-fn maybe_allocate_view<'a, A: Copy, D: Dimension + 'a>(
-    array: &'a ArrayView<'a, A, D>,
-    storage: &'a mut Option<Vec<A>>,
-) -> &'a [A] {
-    array.as_slice().unwrap_or_else(|| {
-        *storage = Some(array.iter().copied().collect());
-        storage.as_deref().unwrap()
-    })
-}
-
-/// The elements of `array` as a slice in row-major (C) order.
+/// The elements of `view` as one contiguous slice in logical (row-major) order: the flat
+/// counterpart of ndarray's `as_standard_layout`.
 ///
-/// Zero-copy only for a C-contiguous array. rust-numpy's `as_slice` also accepts a
-/// Fortran-contiguous one and returns its column-major memory, which would hand a 2-D
-/// covariate matrix to the core with its rows scrambled. Every other layout is copied in
-/// logical order.
-fn maybe_allocate<'a, T: Copy + Element, D: Dimension>(
-    array: &'a PyReadonlyArray<'_, T, D>,
-    storage: &'a mut Option<Vec<T>>,
-) -> &'a [T] {
-    if array.is_c_contiguous()
-        && let Ok(slice) = array.as_slice()
-    {
-        return slice;
+/// Every flat slice the core receives is made here. The slice borrows the memory when that
+/// is laid out row-major, as every [`AlignedArray`] and each of its rows is, and is a copy
+/// otherwise, as for a view the extension broadcasts itself.
+fn row_major<A: Clone, D: Dimension>(view: ArrayView<A, D>) -> Cow<[A]> {
+    match view.to_slice() {
+        Some(slice) => Cow::Borrowed(slice),
+        None => Cow::Owned(view.iter().cloned().collect()),
     }
-    *storage = Some(array.as_array().into_iter().copied().collect());
-    storage.as_deref().unwrap()
 }
 
 /// Isotonic distributional regression (IDR) is a powerful nonparametric technique
