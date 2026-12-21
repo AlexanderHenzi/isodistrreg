@@ -1,16 +1,8 @@
-# isodistrreg (development version)
+# isodistrreg 0.6.2
 
-* Python: support for free-threaded CPython 3.15+. Wheels now come in two
-  flavours per platform: the stable ABI for CPython 3.13 and 3.14, and the
-  PEP 803 stable ABI (`abi3t`) for CPython 3.15+, which loads on both the
-  GIL-enabled and the free-threaded build. A fitted `IDR` can be shared between
-  threads.
-* Python: reading `X` or `thresholds` could fail with
-  `PanicException: AlreadyBorrowed` while another thread passed the array to a
-  method, as in `fit.predict(fit.X)`, and on free-threaded Python while other
-  threads read it too.
-* Python: the first fits with `progress=True` in a process, started from several
-  threads at once, could deadlock.
+* Python: fixed wrong multivariate fits when `X` is Fortran-ordered, as
+  `df[cols].to_numpy()` often is. Any memory layout is now read correctly.
+* Python: support for free-threaded CPython 3.15+, and thread-safety fixes.
 
 # isodistrreg 0.6.1
 
