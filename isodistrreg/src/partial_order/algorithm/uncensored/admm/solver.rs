@@ -72,6 +72,12 @@ pub(crate) const F64_ERROR_PER_COND: f64 = f64::EPSILON;
 /// magnitude below the target leaves the termination test meaningful.
 pub(crate) const F32_ERROR_MARGIN: f64 = 0.1;
 
+/// Floor for the `eps_abs` that [`rho_ceiling`] derives its bound from.
+///
+/// An absolute tolerance of 0, which leaves a purely relative one, or near the precision of f64
+/// would otherwise pin `rho` at `RHO_MIN` and stall the iteration.
+const RHO_CEILING_EPS_ABS_MIN: f64 = 1e-11;
+
 /// Active-set refinement rounds for the predictor attempt at a solve's entry.
 ///
 /// Each round polishes a candidate active set, peels its exact multipliers, and either
@@ -624,7 +630,8 @@ fn rho_ceiling(lambda_max_bound: f64, eps_abs: f64) -> f64 {
     if lambda_max_bound <= 0.0 || !lambda_max_bound.is_finite() {
         return RHO_MAX;
     }
-    let condition_limit = F32_ERROR_MARGIN * eps_abs / F64_ERROR_PER_COND;
+    let condition_limit =
+        F32_ERROR_MARGIN * eps_abs.max(RHO_CEILING_EPS_ABS_MIN) / F64_ERROR_PER_COND;
     let ceiling = (condition_limit - 1.0) * (1.0 + SIGMA) / lambda_max_bound;
     ceiling.clamp(RHO_MIN, RHO_MAX)
 }

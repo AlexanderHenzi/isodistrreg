@@ -1101,6 +1101,46 @@ mod test {
         assert!((value - 1.0).abs() < 1e-5, "{value}");
     }
 
+    /// `eps_abs = 0` asks for a purely relative tolerance, and a tolerance that f64 can't attain
+    /// should still give the best fit there is.
+    #[test]
+    fn tiny_absolute_tolerance_does_not_stall_the_solver() {
+        let mut rng = Lcg(0x5EED_2FED_0000_0001);
+        let n = 40;
+        let covariates: Vec<_> = (0..n * 2).map(|_| rng.unit()).collect();
+        let responses: Vec<_> = covariates
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[a, b]| 0.5 * (a + b) + rng.unit())
+            .collect();
+        let fit = |solver_settings| {
+            Fit::fit(
+                &covariates,
+                &responses,
+                None,
+                None::<&[f64]>,
+                CovariateGroups::empty(2),
+                StochasticOrder::StochasticDominance,
+                false,
+                Config { solver_settings },
+                &crate::NoProgress,
+            )
+            .unwrap()
+            .cdfs
+        };
+        let expected = fit(SolverSettings::default());
+        for (eps_abs, eps_rel) in [(0.0, 1e-5), (1e-15, 1e-5), (1e-15, 1e-15)] {
+            let cdfs = fit(SolverSettings::default().eps_abs(eps_abs).eps_rel(eps_rel));
+            for (got, want) in cdfs.iter().zip(&expected) {
+                assert!(
+                    (got - want).abs() < 1e-3,
+                    "eps_abs {eps_abs}, eps_rel {eps_rel}: {got} instead of {want}",
+                );
+            }
+        }
+    }
+
     /// The QP is solved on power-of-two-normalized weights, so rescaling all weights
     /// by a power of two solves the bitwise-identical problem: the fits are equal.
     #[test]
