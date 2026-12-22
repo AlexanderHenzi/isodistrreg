@@ -97,7 +97,8 @@ default it is drawn from the random number generator of R, so that results
 can be reproduced with \code{\link{set.seed}}.}
 }
 \value{
-A list of predictions, see \code{\link{predict.idrfit}}.
+A list of predictions, see \code{\link{predict.idrfit}}. The note there on
+saving predictions applies here as well.
 }
 \description{
 Computes IDR predictions with bootstrap aggregating (bagging)

@@ -64,6 +64,16 @@ not comparable to any row of \code{X} in the given order, a prediction based
 on the training data is not possible. In that case, the default forecast is
 the empirical distribution of \code{y} in the training data.
 }
+\note{
+The predictions refer to the fitted model in the memory of the R
+  process that created them. After saving them with \code{saveRDS} and
+  restoring them, or in another process, \code{points} and \code{cdf} are
+  intact and
+  \code{\link{crps}}, \code{\link{pit}} and
+  \code{\link[isodistrreg:plot.idr]{plot}} work, but \code{\link{cdf}},
+  \code{\link{qpred}}, \code{\link{bscore}} and \code{\link{qscore}} stop
+  with an error.
+}
 \examples{
 data("rain")
 

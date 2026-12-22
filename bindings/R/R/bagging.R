@@ -48,7 +48,8 @@
 #' \code{b} subsamples. There are no default values for \code{b} and \code{p}.
 #'
 #' @return
-#' A list of predictions, see \code{\link{predict.idrfit}}.
+#' A list of predictions, see \code{\link{predict.idrfit}}. The note there on
+#' saving predictions applies here as well.
 #'
 #' @export
 idrbag <- function(y,

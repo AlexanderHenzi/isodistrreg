@@ -127,8 +127,11 @@
 #'   \code{\link{predict.idrfit}}.
 #'
 #'   The fitted object contains an external pointer to memory managed by the
-#'   internal Rust library. It is only valid within the R session that created
-#'   it: fits saved with \code{saveRDS} cannot be restored in a new session.
+#'   internal Rust library. It is only valid within the R process that created
+#'   it. A fit that is saved with \code{saveRDS} and restored, or sent to
+#'   another process (e.g. a worker of the \pkg{parallel} package), can be
+#'   printed and keeps the components above, but
+#'   \code{\link{predict.idrfit}} stops with an error.
 #'
 #' @seealso The S3 method \code{\link{predict.idrfit}} for predictions based on
 #'   an IDR fit.
@@ -466,6 +469,21 @@ check_columns <- function(data, arg, ordered = FALSE) {
   }
 }
 
+# Checks that the model behind a fit or prediction is still in memory. The
+# external pointer to it becomes null when the object is saved and restored or
+# sent to another process, and then every call on it fails.
+check_model <- function(external_ptr) {
+  tryCatch(external_ptr$dimension(), error = function(e) {
+    stop(
+      "the fitted model is no longer available: IDR fits and predictions ",
+      "can't be saved and restored or sent to another R process; fit the ",
+      "model again",
+      call. = FALSE
+    )
+  })
+  invisible(NULL)
+}
+
 # Whether `x` is one positive whole number that fits R's integer type. The check
 # for finiteness comes before the remainder, as Inf %% 1 is NaN.
 is_count <- function(x) {
@@ -527,6 +545,15 @@ is_count <- function(x) {
 #'
 #' \item{\code{cdf}}{the estimated CDF evaluated at the \code{points}.}
 #'
+#' @note The predictions refer to the fitted model in the memory of the R
+#'   process that created them. After saving them with \code{saveRDS} and
+#'   restoring them, or in another process, \code{points} and \code{cdf} are
+#'   intact and
+#'   \code{\link{crps}}, \code{\link{pit}} and
+#'   \code{\link[isodistrreg:plot.idr]{plot}} work, but \code{\link{cdf}},
+#'   \code{\link{qpred}}, \code{\link{bscore}} and \code{\link{qscore}} stop
+#'   with an error.
+#'
 #' @export
 #' @importFrom stats predict
 #' @importFrom stats approx
@@ -579,6 +606,7 @@ predict.idrfit <- function(object,
   if (nrow(data) == 0) {
     stop("'data' must have at least 1 row")
   }
+  check_model(object$external_ptr)
   covariate_dimension <- object$external_ptr$dimension()
   if (ncol(data) != covariate_dimension) {
     if (covariate_dimension == 1) {
@@ -678,8 +706,7 @@ print.idr <- function(x, ...) {
 
 #' @export
 print.idrfit <- function(x, ...) {
-  dimension <- x$external_ptr$dimension()
-  kind <- if (dimension == 1) {
+  kind <- if (ncol(x$X) == 1) {
     "total order"
   } else {
     "partial order"

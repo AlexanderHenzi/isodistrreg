@@ -62,6 +62,7 @@ cdf.idr <- function(predictions, thresholds) {
     stop("'thresholds' must not contain NAs")
   }
 
+  check_model(predictions$external_ptr)
   predictions$external_ptr$cdf_at(
     predictions$predict_covariates,
     as.double(thresholds)
@@ -162,6 +163,7 @@ qpred.idr <- function(predictions, quantiles) {
     stop("quantiles must be a numeric vector with entries in [0,1] and no NAs")
   }
 
+  check_model(predictions$external_ptr)
   predictions$external_ptr$quantile(
     predictions$predict_covariates,
     as.double(quantiles)

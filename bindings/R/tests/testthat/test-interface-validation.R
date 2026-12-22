@@ -268,3 +268,26 @@ test_that("integer64 and matrix columns are rejected by name", {
     "numeric or ordered factor variables"
   )
 })
+
+test_that("restored fits and predictions explain that the model is gone", {
+  # What saveRDS() and readRDS(), or a parallel worker, do to an object.
+  restore <- function(object) unserialize(serialize(object, NULL))
+  X <- data.frame(a = as.double(1:4), b = c(1, 3, 2, 4))
+  y <- c(1, 3, 2, 4)
+  for (fit in list(
+    idr(y, X["a"], progress = FALSE),
+    idr(y, X, progress = FALSE)
+  )) {
+    restored <- restore(fit)
+    expect_equal(capture.output(print(restored)), capture.output(print(fit)))
+    expect_error(predict(restored), "no longer available")
+
+    prediction <- predict(fit)
+    restored <- restore(prediction)
+    expect_equal(crps(restored, y), crps(prediction, y))
+    expect_error(cdf(restored, 2), "no longer available")
+    expect_error(qpred(restored, 0.5), "no longer available")
+    expect_error(bscore(restored, 2, y), "no longer available")
+    expect_error(qscore(restored, 0.5, y), "no longer available")
+  }
+})

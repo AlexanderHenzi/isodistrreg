@@ -144,8 +144,11 @@ The function \code{idr} is only intended for fitting IDR model for a
   \code{\link{predict.idrfit}}.
 
   The fitted object contains an external pointer to memory managed by the
-  internal Rust library. It is only valid within the R session that created
-  it: fits saved with \code{saveRDS} cannot be restored in a new session.
+  internal Rust library. It is only valid within the R process that created
+  it. A fit that is saved with \code{saveRDS} and restored, or sent to
+  another process (e.g. a worker of the \pkg{parallel} package), can be
+  printed and keeps the components above, but
+  \code{\link{predict.idrfit}} stops with an error.
 }
 \examples{
 data("rain")
