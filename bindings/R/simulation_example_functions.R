@@ -121,7 +121,7 @@ probPredict.data.frame <- function(fit, newdata, ...) {
     cdf,
     function(x) x[c(x$cdf[1] > 0, x$cdf[-1] > x$cdf[-nrow(x)]), ]
   )
-  structure(unname(cdf), class = c("idr", "idrbag"))
+  structure(unname(cdf), class = c("cdflist", "idrbag"))
 }
 
 # method for np
@@ -147,7 +147,7 @@ probPredict.condbandwidth <- function(fit, newdata, ...) {
     cdf,
     function(x) x[c(FALSE, x$cdf[-1] > x$cdf[-nrow(x)]), , drop = FALSE]
   )
-  structure(unname(cdf), class = c("idr", "nppred"))
+  structure(unname(cdf), class = c("cdflist", "nppred"))
 }
 
 # method for tram
@@ -173,7 +173,7 @@ probPredict.tram <- function(fit, newdata, ...) {
     cdf,
     function(x) x[c(x$cdf[1] > 0, x$cdf[-1] > x$cdf[-nrow(x)]), , drop = FALSE]
   )
-  structure(unname(cdf), class = c("idr", "trampred"))
+  structure(unname(cdf), class = c("cdflist", "trampred"))
 }
 
 # method for quantreg
@@ -191,7 +191,7 @@ probPredict.rqs <- function(fit, newdata, ...) {
     asplit(preds, 1),
     function(x) data.frame(points = x, cdf = qgrd)
   )
-  structure(unname(cdf), class = c("idr", "rqpred"))
+  structure(unname(cdf), class = c("cdflist", "rqpred"))
 }
 
 # method for quantile random forest
@@ -209,5 +209,16 @@ probPredict.quantile_forest <- function(fit, newdata, ...) {
     asplit(preds, 1),
     function(x) data.frame(points = x, cdf = qgrd)
   )
-  structure(unname(cdf), class = c("idr", "rqpred"))
+  structure(unname(cdf), class = c("cdflist", "rqpred"))
+}
+
+#------------------------------------------------------------------------------#
+# CRPS for lists of predictive CDFs that each have their own jump points, which
+# all methods except idr return. Found by the generic crps() of isodistrreg.
+crps.cdflist <- function(predictions, y) {
+  crps0 <- function(cdf, y) {
+    w <- diff(c(0, cdf$cdf))
+    2 * sum(w * ((y < cdf$points) - cdf$cdf + 0.5 * w) * (cdf$points - y))
+  }
+  mapply(crps0, cdf = predictions, y = y)
 }

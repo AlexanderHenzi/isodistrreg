@@ -177,8 +177,11 @@ for (j in seq_along(method)) {
   )
   if (type == "P" & method[j] == "np") {
     pred <- structure(
-      map(pred, ~ mutate(., points = as.numeric(as.character(points)))),
-      class = c("idr", "nppred")
+      map(
+        unclass(pred),
+        ~ mutate(., points = as.numeric(as.character(points)))
+      ),
+      class = class(pred)
     )
   }
   crpsRes[j] <- mean(crps(pred, newY))
