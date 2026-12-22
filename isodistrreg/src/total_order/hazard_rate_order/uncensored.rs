@@ -1,4 +1,4 @@
-use crate::progress::ProgressTracker;
+use crate::progress::{ProgressTracker, complete};
 use crate::routines::empirical_cdf;
 use crate::structures::{Decreasing, Direction, Increasing};
 use crate::total_order::hazard_rate_order::routines::{NEGLIGIBLE_SURVIVAL, remaining_weights};
@@ -65,11 +65,13 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     }
     if unique_responses.len() == 1 {
         // Single threshold -> all one's
+        progress.increment();
         return vec![1.0; n_covariate];
     }
     if unique_covariates.len() == 1 {
         // Single covariate -> a single empirical cdf
         // Observations have been deduplicated so responses are unique
+        complete(progress, unique_responses.len());
         return empirical_cdf(observations.iter().copied());
     }
 

@@ -11,7 +11,7 @@ use crate::partial_order::routines::derive_transitive_reduction;
 use crate::partial_order::{
     AlgorithmOutput, Config, OrderingInfo, QualityIndicators, UncensoredContext,
 };
-use crate::progress::ProgressTracker;
+use crate::progress::{ProgressTracker, complete};
 use crate::routines::transpose;
 use crate::structures::Direction;
 use std::iter::repeat_n;
@@ -31,6 +31,7 @@ pub fn algorithm<D: Direction, const HRO: bool>(
     if context.n_threshold() == 1 {
         // will always be Some
         // Single threshold -> all one's
+        progress.increment();
         return AlgorithmOutput {
             cdfs: vec![1.0; context.n_covariate()],
             ordering_info: OrderingInfo::from_edges(constraint_edges, context.n_covariate()),
@@ -43,6 +44,7 @@ pub fn algorithm<D: Direction, const HRO: bool>(
     if context.n_covariate() == 1 {
         // Single covariate -> a single empirical cdf
         debug_assert!(constraint_edges.is_empty());
+        complete(progress, context.n_threshold());
         return AlgorithmOutput {
             cdfs: context
                 .weight

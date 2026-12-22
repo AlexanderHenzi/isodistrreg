@@ -1,5 +1,5 @@
 use crate::Float;
-use crate::progress::ProgressTracker;
+use crate::progress::{ProgressTracker, complete};
 use crate::routines::empirical_cdf;
 use crate::structures::Direction;
 use crate::total_order::stochastic_dominance::routines;
@@ -25,11 +25,13 @@ pub fn algorithm<D: Direction, X: Float, Y: Float>(
     }
     if unique_responses.len() == 1 {
         // Single threshold -> all one's
+        progress.increment();
         return vec![1.0; unique_covariates.len()];
     }
     if covariate_statistics.len() == 1 {
         // Single covariate -> a single empirical cdf
         // Observations have been deduplicated so responses are unique
+        complete(progress, unique_responses.len());
         return empirical_cdf(observations.iter().copied());
     }
 

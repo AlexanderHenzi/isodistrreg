@@ -1,4 +1,4 @@
-use crate::progress::ProgressTracker;
+use crate::progress::{ProgressTracker, complete};
 use crate::routines::kaplan_meier;
 use crate::structures::{Direction, Observation};
 use crate::total_order;
@@ -123,6 +123,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         return Vec::with_capacity(0);
     } else if context.n_threshold() == 1 {
         // Single threshold -> simple binary isotonic regression with censoring amount
+        progress.increment();
         return total_order::routines::single_response::<D, _>(
             context.observations.clone(),
             context.covariate_statistics.clone(),
@@ -130,6 +131,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     }
     if context.n_covariate() == 1 {
         // Single covariate -> a single empirical cdf
+        complete(progress, context.n_threshold());
         return kaplan_meier(context.observations.iter().copied());
     }
 

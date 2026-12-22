@@ -22,6 +22,7 @@ use rand::seq::index;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use std::mem;
 use std::sync::Mutex;
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -339,6 +340,17 @@ impl<'a, const STEPS: usize> MultiTracker<'a, STEPS> {
             }),
         }
     }
+
+    /// Report the steps that are still missing after the last fit has finished.
+    ///
+    /// The steps in between are an estimate, which ends short of the total when the last
+    /// size to become known is smaller than those of the other fits.
+    fn complete(&self) {
+        let latest_step = mem::replace(&mut self.state.lock().unwrap().latest_step, STEPS);
+        for _ in latest_step..STEPS {
+            self.parent.increment();
+        }
+    }
 }
 impl<const STEPS: usize> ProgressTracker for MultiTracker<'_, STEPS> {
     fn set_total(&self, total: usize) {
@@ -479,9 +491,11 @@ macro_rules! impl_idr_fit_for {
                     .filter(|&i| weight.is_none_or(|w| <$inner>::has_mass(w[i])))
                     .collect();
 
-                let tracker = MultiTracker::<TRACKER_STEPS>::new(config.n_subsamples, progress);
+                let draw_size = config.draw_size(n, drawable.len())?;
+                let n_fits = draw_size.map_or(1, |_| config.n_subsamples);
+                let tracker = MultiTracker::<TRACKER_STEPS>::new(n_fits, progress);
 
-                let fits = if let Some(subsample_size) = config.draw_size(n, drawable.len())? {
+                let fits = if let Some(subsample_size) = draw_size {
                     // Generate all subsample index vectors serially for determinism.
                     fn gen_subsample<R: rand::Rng>(
                         rng: &mut R,
@@ -612,6 +626,7 @@ macro_rules! impl_idr_fit_for {
                         &tracker,
                     )?]
                 };
+                tracker.complete();
 
                 let covariates = if drawable.len() == n {
                     unique_covariates(x, dimension)

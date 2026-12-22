@@ -1,4 +1,4 @@
-use crate::progress::ProgressTracker;
+use crate::progress::{ProgressTracker, complete};
 use crate::routines::kaplan_meier;
 use crate::structures::{Decreasing, Direction, Increasing};
 use crate::total_order::hazard_rate_order::routines::{NEGLIGIBLE_SURVIVAL, remaining_weights};
@@ -29,12 +29,14 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     }
     if context.n_threshold() == 1 {
         // Single threshold -> simple binary isotonic regression with censoring amount
+        progress.increment();
         return single_response::<D, _>(observations.clone(), covariate_statistics.clone());
     }
     if n_covariate == 1 {
         // Single covariate -> a single Kaplan-Meier curve. Censored responses are
         // snapped onto event thresholds during preprocessing, so the curve has exactly
         // one value per threshold.
+        complete(progress, context.n_threshold());
         return kaplan_meier(observations.iter().copied());
     }
 
