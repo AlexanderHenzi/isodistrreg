@@ -72,6 +72,10 @@ impl<T: IsotonicDistributionalRegressionFit> Fit<T> {
 pub struct Config {
     n_subsamples: usize,
     subsample_size: usize,
+    /// The share of the observations that `subsample_size` was derived from, if it was not
+    /// given as a count. Observations without weight are not drawn, so [`Config::draw_size`]
+    /// applies the share to the number of observations that have one.
+    share: Option<f64>,
     replace: bool,
     /// Random seed for reproducibility. Only relevant when (su)bagging is active
     /// (i.e. when more than one subsample is drawn).
@@ -81,6 +85,14 @@ pub struct Config {
     /// enabled. A value of `1` runs the subfits serially.
     n_jobs: usize,
 }
+
+const FULL_SIZE_ERROR: &str = "a full-size subsample without replacement reproduces the plain \
+     fit; choose a smaller subsample_size or set replace to sample with replacement";
+
+fn count_from_share(share: f64, n: usize) -> usize {
+    usize::max((share * n as f64).ceil() as usize, 1)
+}
+
 impl Config {
     #[must_use]
     pub fn new(
@@ -97,6 +109,7 @@ impl Config {
         Self {
             n_subsamples,
             subsample_size,
+            share: None,
             replace,
             seed,
             n_jobs,
@@ -133,6 +146,37 @@ impl Config {
         Ok(())
     }
 
+    /// The number of observations to draw for each subsample, given that `n_drawable` of the
+    /// `n` observations have positive weight. `None` if every subsample would reproduce the
+    /// plain fit on all data.
+    ///
+    /// A full-size subsample is the whole data set only when drawn WITHOUT replacement; a
+    /// full-size draw with replacement is a genuine bootstrap resample (it almost surely
+    /// contains duplicates).
+    fn draw_size(&self, n: usize, n_drawable: usize) -> Result<Option<usize>, Error> {
+        let size = self.share.map_or(self.subsample_size, |share| {
+            count_from_share(share, n_drawable)
+        });
+        // One observation leaves nothing to choose, so the default size of a half is not an error
+        let covers_drawable = !self.replace && size == n_drawable && n_drawable < n;
+        if covers_drawable && n_drawable > 1 && self.n_subsamples > 1 {
+            Err(Error::SubaggingParameterInconsistency(FULL_SIZE_ERROR))
+        } else if n_drawable == 0 || !self.replace && (size == n || size == n_drawable) {
+            Ok(None)
+        } else if !self.replace && size > n_drawable {
+            Err(Error::SubaggingParameterInconsistency(
+                "subsample size should be at most the number of observations with positive \
+                 weight when sampling without replacement",
+            ))
+        } else {
+            Ok(Some(size))
+        }
+    }
+
+    /// Validates user input for `n` observations.
+    ///
+    /// A `subsample_size` that is a share (as the default is) refers to the observations
+    /// with positive weight, as the others are never drawn.
     pub fn parse(
         subsamples: Option<usize>,
         subsample_size: Option<Either<usize, f64>>,
@@ -164,10 +208,6 @@ impl Config {
             return Err(BadParam("n_jobs must be at least 1"));
         }
 
-        fn count_from_share(share: f64, n: usize) -> usize {
-            usize::max((share * n as f64).ceil() as usize, 1)
-        }
-
         // A full-size draw WITHOUT replacement is a permutation of the training data, so
         // every such "subsample" reproduces the plain fit. (A full-size draw WITH
         // replacement is the classic bootstrap and is meaningful.)
@@ -186,10 +226,7 @@ impl Config {
             (None | Some(1), Some(_)) if full_without_replacement => {
                 Ok(Self::new(1, n, false, seed, n_jobs))
             }
-            (Some(_), Some(_)) if full_without_replacement => Err(BadParam(
-                "a full-size subsample without replacement reproduces the plain fit; \
-                 choose a smaller subsample_size or set replace to sample with replacement",
-            )),
+            (Some(_), Some(_)) if full_without_replacement => Err(BadParam(FULL_SIZE_ERROR)),
             (None, Some(_)) => Err(BadParam(
                 "specify the number of subsamples when specifying a subsample size",
             )),
@@ -205,11 +242,14 @@ impl Config {
                     false => Right(0.5),
                     true => Right(1.0),
                 });
-                let size = match spec {
-                    Left(count) => count,
-                    Right(share) => count_from_share(share, n),
+                let (size, share) = match spec {
+                    Left(count) => (count, None),
+                    Right(share) => (count_from_share(share, n), Some(share)),
                 };
-                Ok(Self::new(k, size, replace, seed, n_jobs))
+                Ok(Self {
+                    share,
+                    ..Self::new(k, size, replace, seed, n_jobs)
+                })
             }
         }
     }
@@ -417,38 +457,35 @@ macro_rules! impl_idr_fit_for {
                 // resampling code or yield a fit that panics on prediction.
                 config.validate(n)?;
 
+                // Per the fit() contract zero-weight observations are inert. They are never
+                // drawn into a subsample, and the aggregate's covariate set and threshold
+                // grid must equal those of the positive-weight subsample (the inner fits
+                // already guarantee this for their own grids).
+                let drawable: Vec<usize> = (0..n)
+                    .filter(|&i| weight.is_none_or(|w| <$inner>::has_mass(w[i])))
+                    .collect();
+
                 let tracker = MultiTracker::<TRACKER_STEPS>::new(config.n_subsamples, progress);
 
-                // A full-size subsample is the whole data set only when drawn WITHOUT
-                // replacement; a with-replacement draw of size n is a genuine bootstrap
-                // resample (it almost surely contains duplicates) and must go through
-                // the resampling path below.
-                let fits = if config.subsample_size == n && !config.replace {
-                    vec![<$inner>::fit(
-                        x,
-                        y,
-                        y_observed,
-                        weight,
-                        covariate_order.clone(),
-                        response_order,
-                        decreasing,
-                        base_config,
-                        &tracker,
-                    )?]
-                } else {
+                let fits = if let Some(subsample_size) = config.draw_size(n, drawable.len())? {
                     // Generate all subsample index vectors serially for determinism.
                     fn gen_subsample<R: rand::Rng>(
                         rng: &mut R,
                         replace: bool,
-                        n: usize,
+                        drawable: &[usize],
                         subsample_size: usize,
                     ) -> Vec<usize> {
-                        if replace {
+                        let n = drawable.len();
+                        let mut subsample = if replace {
                             let range = Uniform::new(0, n).unwrap();
                             (0..subsample_size).map(|_| range.sample(rng)).collect()
                         } else {
                             index::sample(rng, n, subsample_size.into()).into_vec()
+                        };
+                        for i in &mut subsample {
+                            *i = drawable[*i];
                         }
+                        subsample
                     }
                     let subsamples: Vec<Vec<usize>> = match config.seed {
                         Some(s) => {
@@ -459,8 +496,8 @@ macro_rules! impl_idr_fit_for {
                                     gen_subsample(
                                         &mut rng,
                                         config.replace,
-                                        n,
-                                        config.subsample_size,
+                                        &drawable,
+                                        subsample_size,
                                     )
                                 })
                                 .collect()
@@ -472,8 +509,8 @@ macro_rules! impl_idr_fit_for {
                                     gen_subsample(
                                         &mut rng,
                                         config.replace,
-                                        n,
-                                        config.subsample_size,
+                                        &drawable,
+                                        subsample_size,
                                     )
                                 })
                                 .collect()
@@ -481,9 +518,9 @@ macro_rules! impl_idr_fit_for {
                     };
 
                     let fit_subsample = |subsample: Vec<usize>| -> Result<$inner, Error> {
-                        let len = config.subsample_size * dimension;
+                        let len = subsample_size * dimension;
                         let mut sub_x: Vec<X> = vec![X::nan(); len];
-                        let mut sub_y: Vec<Y> = vec![Y::nan(); config.subsample_size];
+                        let mut sub_y: Vec<Y> = vec![Y::nan(); subsample_size];
                         for (i, &sample) in subsample.iter().enumerate() {
                             sub_x[i * dimension..(i + 1) * dimension]
                                 .copy_from_slice(&x[sample * dimension..(sample + 1) * dimension]);
@@ -548,26 +585,32 @@ macro_rules! impl_idr_fit_for {
                             .map(fit_subsample)
                             .collect::<Result<Vec<_>, _>>()?
                     }
+                } else {
+                    vec![<$inner>::fit(
+                        x,
+                        y,
+                        y_observed,
+                        weight,
+                        covariate_order.clone(),
+                        response_order,
+                        decreasing,
+                        base_config,
+                        &tracker,
+                    )?]
                 };
 
-                // Per the fit() contract zero-weight observations are inert: the
-                // aggregate's covariate set and threshold grid must equal those of the
-                // positive-weight subsample (the inner fits already guarantee this for
-                // their own grids).
-                let has_mass = |i: usize| weight.is_none_or(|w| <$inner>::has_mass(w[i]));
-                let covariates = match weight {
-                    None => unique_covariates(x, dimension),
-                    Some(_) => {
-                        let filtered: Vec<X> = (0..n)
-                            .filter(|&i| has_mass(i))
-                            .flat_map(|i| x[i * dimension..(i + 1) * dimension].iter().copied())
-                            .collect();
-                        unique_covariates(&filtered, dimension)
-                    }
+                let covariates = if drawable.len() == n {
+                    unique_covariates(x, dimension)
+                } else {
+                    let filtered: Vec<X> = drawable
+                        .iter()
+                        .flat_map(|&i| x[i * dimension..(i + 1) * dimension].iter().copied())
+                        .collect();
+                    unique_covariates(&filtered, dimension)
                 };
 
-                let mut thresholds: Vec<Y> = (0..n)
-                    .filter(|&i| has_mass(i))
+                let mut thresholds: Vec<Y> = drawable
+                    .into_iter()
                     .filter(|&i| y_observed.is_none_or(|o| o[i]))
                     .map(|i| y[i])
                     .collect();
@@ -987,6 +1030,7 @@ mod test {
         let config = |n_subsamples, subsample_size, replace, n_jobs| Config {
             n_subsamples,
             subsample_size,
+            share: None,
             replace,
             seed: None,
             n_jobs,
@@ -1171,6 +1215,98 @@ mod test {
         .unwrap();
         assert_eq!(fit.thresholds, [1.0, 2.0, 3.0]);
         assert_eq!(fit.covariates, [1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
+    }
+
+    /// Subsamples are drawn from the observations that take part in the fit, and a share
+    /// refers to their number: with zero weights, a seeded fit equals the one on the data
+    /// without those rows.
+    #[test]
+    fn zero_weight_observations_are_never_drawn() {
+        let n = 24;
+        let y: Vec<f64> = (0..n).map(|i| f64::from(i * 7 % 24)).collect();
+        let kept: Vec<usize> = (0..n as usize).filter(|i| i % 3 == 1).collect();
+        for zero in [0.0, 1e-50] {
+            let weight: Vec<f64> = (0..n)
+                .map(|i| if i % 3 == 1 { 1.0 + f64::from(i) } else { zero })
+                .collect();
+            for (size, replace) in [
+                (Some(Either::Right(0.3)), false),
+                (Some(Either::Right(0.3)), true),
+                (Some(Either::Left(3)), false),
+                (Some(Either::Left(3)), true),
+                (None, false),
+                (None, true),
+            ] {
+                let run = |rows: &[usize]| {
+                    let select = |v: &[f64]| rows.iter().map(|&i| v[i]).collect::<Vec<_>>();
+                    let x: Vec<f64> = rows.iter().map(|&i| i as f64).collect();
+                    let config =
+                        Config::parse(Some(30), size, replace, rows.len(), Some(5), 1).unwrap();
+                    Fit::<total_order::Fit<f64, f64>>::fit(
+                        &x,
+                        &select(&y),
+                        None,
+                        Some(&select(&weight)),
+                        Increasing,
+                        StochasticOrder::StochasticDominance,
+                        false,
+                        (config, Default::default()),
+                        &crate::NoProgress,
+                    )
+                    .unwrap()
+                };
+                let padded = run(&(0..n as usize).collect::<Vec<_>>());
+                let filtered = run(&kept);
+                assert_eq!(padded.covariates, filtered.covariates);
+                assert_eq!(padded.thresholds, filtered.thresholds);
+                for &i in &kept {
+                    let cdf: Vec<f32> = padded.cdf(i as f64).collect();
+                    assert_eq!(cdf, filtered.cdf(i as f64).collect::<Vec<_>>());
+                    assert!((cdf.last().unwrap() - 1.0).abs() < 1e-6, "{cdf:?}");
+                }
+            }
+        }
+    }
+
+    /// Sizes that the positive-weight observations cannot provide: nothing to draw from
+    /// gives the empty fit, all of them the plain fit, and more than that is an error
+    /// unless they are drawn with replacement.
+    #[test]
+    fn subsample_size_versus_positive_weight_count() {
+        let fit = |weight: &[f64], config: Config| {
+            Fit::<total_order::Fit<f64, f64>>::fit(
+                &[1.0, 2.0, 3.0, 4.0, 5.0],
+                &[2.0, 1.0, 4.0, 5.0, 3.0],
+                None,
+                Some(weight),
+                Increasing,
+                StochasticOrder::StochasticDominance,
+                false,
+                (config, Default::default()),
+                &crate::NoProgress,
+            )
+        };
+        let config = |size, replace| Config::new(4, size, replace, Some(3), 1);
+
+        for replace in [false, true] {
+            let empty = fit(&[0.0; 5], config(2, replace)).unwrap();
+            assert!(empty.thresholds.is_empty() && empty.covariates.is_empty());
+            assert_eq!(empty.cdf(1.0).count(), 0);
+        }
+
+        let weight = [1.0, 0.0, 1.0, 1.0, 0.0];
+        let plain: Vec<f32> = fit(&weight, Config::disable(5)).unwrap().cdf(3.0).collect();
+        let all = fit(&weight, Config::new(1, 3, false, Some(3), 1)).unwrap();
+        assert_eq!(all.cdf(3.0).collect::<Vec<_>>(), plain);
+        assert!(matches!(
+            fit(&weight, config(3, false)),
+            Err(crate::Error::SubaggingParameterInconsistency(_))
+        ));
+        assert!(matches!(
+            fit(&weight, config(4, false)),
+            Err(crate::Error::SubaggingParameterInconsistency(_))
+        ));
+        assert!(fit(&weight, config(4, true)).is_ok());
     }
 
     #[test]

@@ -61,7 +61,8 @@ class IDR:
         Optional integer, how many subsamples to create while subagging (default is 1: a single sample with all data)
     subsample_size:
         Optional float in (0, 1] or integer (at least 1, at most the number of observations) used
-        for subagging. The default is half the data when ``replace=False`` (subagging) and the
+        for subagging. Observations with weight zero are never drawn and do not count.
+        The default is half the data when ``replace=False`` (subagging) and the
         full sample size when ``replace=True`` (the classic bootstrap). The full size without
         replacement would reproduce the plain fit and is rejected when ``subsamples > 1``.
     settings:

@@ -95,7 +95,8 @@ use std::sync::Mutex;
 ///     random subsamples and the results are averaged.
 /// subsample_size : int or float, optional
 ///     Size of each subsample. An int is an absolute count; a float in
-///     (0, 1] is a fraction of the training set. Defaults to half the
+///     (0, 1] is a fraction of the training set. Observations with weight
+///     zero are never drawn and do not count. Defaults to half the
 ///     training set when sampling without replacement (subagging) and to
 ///     the full training set size when ``replace=True`` (the classic
 ///     bootstrap). The full size without replacement would reproduce the

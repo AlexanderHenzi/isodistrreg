@@ -57,8 +57,9 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
         subsamples and therefore uses ``random_state``.
     subsample_size : int or float, default=None
         Size of each subsample: an absolute count if an int, a fraction of the
-        training set if a float in ``(0, 1]``. Defaults to half the training
-        set without replacement and to the full training set with replacement.
+        training set if a float in ``(0, 1]``. Observations with weight zero
+        are never drawn and do not count. Defaults to half the training set
+        without replacement and to the full training set with replacement.
         Only meaningful together with ``subsamples``.
     replace : bool, default=False
         Draw subsamples with replacement (bootstrap) instead of without
