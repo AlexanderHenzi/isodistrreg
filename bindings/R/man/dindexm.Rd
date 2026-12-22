@@ -24,7 +24,8 @@ method. Further arguments in \code{...} are passed to indexfit.
 See examples.}
 
 \item{data}{\code{data.frame} containing the covariates of the index model
-and the response variable.}
+and the response variable. To use a subset of the rows, select them here
+instead of with an argument of \code{indexfit}.}
 
 \item{response}{name of the response variable in \code{data}.}
 
@@ -35,7 +36,11 @@ for multivariate index functions), see the idr method for the options.}
 (\code{TRUE}, \code{FALSE} or \code{1}, \code{0}). Default is \code{TRUE};
 the bar is written to stderr.}
 
-\item{...}{further arguments passed to \code{indexfit}.}
+\item{...}{further arguments passed to \code{indexfit}, for example
+\code{weights}. They are evaluated before \code{indexfit} is called, so
+refer to a variable in \code{data} as \code{data$w}, not as \code{w}.
+To predict for new data with an index model that has an offset, include the
+offset in \code{formula} with \code{\link[stats]{offset}}.}
 }
 \value{
 Object of class \code{dindexfit}: A list containing the index model (first

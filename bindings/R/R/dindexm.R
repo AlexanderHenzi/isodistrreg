@@ -11,14 +11,19 @@
 #'   method. Further arguments in \code{...} are passed to indexfit.
 #'   See examples.
 #' @param data \code{data.frame} containing the covariates of the index model
-#'   and the response variable.
+#'   and the response variable. To use a subset of the rows, select them here
+#'   instead of with an argument of \code{indexfit}.
 #' @param response name of the response variable in \code{data}.
 #' @param pars parameters for quadratic programming optimization (only relevant
 #'   for multivariate index functions), see the idr method for the options.
 #' @param progress display a progress bar while fitting the IDR step
 #'   (\code{TRUE}, \code{FALSE} or \code{1}, \code{0}). Default is \code{TRUE};
 #'   the bar is written to stderr.
-#' @param ... further arguments passed to \code{indexfit}.
+#' @param ... further arguments passed to \code{indexfit}, for example
+#'   \code{weights}. They are evaluated before \code{indexfit} is called, so
+#'   refer to a variable in \code{data} as \code{data$w}, not as \code{w}.
+#'   To predict for new data with an index model that has an offset, include the
+#'   offset in \code{formula} with \code{\link[stats]{offset}}.
 #'
 #' @details
 #' This function fits a distributional index model (DIM) to training data. The
@@ -89,7 +94,22 @@ dindexm <- function(
     max_iter = 10000L
   ), progress = TRUE, ...
 ) {
-  indexFit <- indexfit(formula = formula, data = data, ...)
+  # A subset often refers to the columns of 'data' and has no value here.
+  subset <- match("subset", names(substitute(list(...)))) - 1L
+  if (!is.na(subset) && !is.null(tryCatch(...elt(subset), error = identity))) {
+    stop("'subset' is not supported; select the rows in 'data' instead")
+  }
+  # Functions like lm() evaluate 'weights' and 'offset' in 'data' and the
+  # environment of 'formula', where the symbols ..1, ..2 that stand for the
+  # arguments in '...' are unknown, so pass vectors by value. Other arguments,
+  # such as the family for glm(), stay symbols to keep the stored call short.
+  dots <- list(...)
+  symbolic <- !vapply(dots, function(x) is.null(x) || is.atomic(x), logical(1))
+  dots[symbolic] <- lapply(sprintf("..%d", which(symbolic)), as.name)
+  indexFit <- do.call(
+    "indexfit",
+    c(list(formula = formula, data = quote(data)), dots)
+  )
   X <- predict(indexFit)
   if (!(is.numeric(X) && (is.matrix(X) || is.vector(X) || is.array(X)))) {
     stop("predict method for 'indexfit' must return numeric matrix or vector")
@@ -141,12 +161,24 @@ predict.dindexfit <- function(
     return(predict(idrFit, digits = digits, interpolation = interpolation))
   }
 
+  # lm() and glm() add the values of an offset vector for the training data to
+  # the predictions for any data.
+  model_call <- if (is.list(indexFit)) indexFit$call
+  if (is.call(model_call) && !is.null(model_call$offset)) {
+    stop(
+      "the index model was fitted with an offset vector, which does not apply ",
+      "to new data; include the offset in 'formula' instead"
+    )
+  }
   indexPred <- as.data.frame(predict(indexFit, data, ...))
   if (is.array(indexPred)) {
     colnx <- length(attributes(indexPred)$dimnames)
     indexPred <- matrix(c(indexPred), ncol = colnx)
   }
   indexPred <- as.data.frame(indexPred)
+  if (nrow(indexPred) != nrow(data)) {
+    stop("the index model must give a prediction for each row of 'data'")
+  }
   colnames(indexPred) <- paste0("x", seq_len(ncol(indexPred)))
 
   predict(
