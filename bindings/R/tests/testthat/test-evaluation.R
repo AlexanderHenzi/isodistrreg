@@ -36,3 +36,34 @@ test_that("qpred.data.frame computes empirical quantiles", {
   )
   expect_equal(result, expected)
 })
+
+test_that("crps is infinite for predictive CDFs that end below 1", {
+  fit <- idr(
+    c(1, 2, 3, 4), data.frame(x = 1:4), c(TRUE, TRUE, FALSE, FALSE),
+    progress = FALSE
+  )
+  pred <- predict(fit)
+  expect_equal(pred$cdf[, ncol(pred$cdf)], c(1, 1, 0, 0))
+  # Rows whose CDF reaches 1 keep their finite score.
+  expect_equal(crps(pred, c(1, 1, 4, 1000)), c(0, 1, Inf, Inf))
+  expect_equal(crps(pred, c(NA, 1, NA, 4)), c(NA, 1, NA, Inf))
+
+  # A grid that stops below the largest response cuts off probability mass.
+  bag <- function(grid) {
+    idrbag(
+      c(1, 3, 2, 5, 4), data.frame(x = 1:5), newdata = data.frame(x = c(2, 4)),
+      b = 20, p = 0.6, seed = 1, grid = grid, progress = FALSE
+    )
+  }
+  expect_equal(crps(bag(c(1, 2)), c(2, 3)), c(Inf, Inf))
+  expect_true(all(is.finite(crps(bag(1:5), c(2, 3)))))
+})
+
+test_that("crps is infinite for predictions without jump points", {
+  pred <- structure(
+    list(points = numeric(0), cdf = matrix(numeric(0), nrow = 2, ncol = 0)),
+    class = "idr"
+  )
+  expect_equal(crps(pred, 1), c(Inf, Inf))
+  expect_equal(crps(pred, c(NA, 1)), c(NA, Inf))
+})

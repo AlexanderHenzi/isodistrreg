@@ -23,7 +23,8 @@ predictions, or of length 1. In the latter case, \code{y} will be used for
 all predictions.}
 }
 \value{
-A vector of CRPS values.
+A vector of CRPS values, which are \code{Inf} for predictive CDFs
+  that end below 1.
 }
 \description{
 Computes the CRPS of IDR or raw forecasts.
@@ -31,6 +32,13 @@ Computes the CRPS of IDR or raw forecasts.
 \details{
 This function uses adapted code taken from the function \code{crps_edf} of
 the \pkg{scoringRules} package.
+
+The CRPS is infinite if the predictive CDF does not reach 1, because the
+squared difference between the CDF and the indicator of the observation is
+then integrated over an unbounded interval. This can happen for IDR fits to
+censored data, when the largest observations are censored, and for
+\code{\link{idrbag}} with a \code{grid} that ends below the largest response.
+The Brier score (\code{\link{bscore}}) remains finite for such predictions.
 }
 \examples{
 data("rain")

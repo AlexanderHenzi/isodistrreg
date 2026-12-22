@@ -367,7 +367,15 @@ bscore <- function(predictions, thresholds, y) {
 #' This function uses adapted code taken from the function \code{crps_edf} of
 #' the \pkg{scoringRules} package.
 #'
-#' @return A vector of CRPS values.
+#' The CRPS is infinite if the predictive CDF does not reach 1, because the
+#' squared difference between the CDF and the indicator of the observation is
+#' then integrated over an unbounded interval. This can happen for IDR fits to
+#' censored data, when the largest observations are censored, and for
+#' \code{\link{idrbag}} with a \code{grid} that ends below the largest response.
+#' The Brier score (\code{\link{bscore}}) remains finite for such predictions.
+#'
+#' @return A vector of CRPS values, which are \code{Inf} for predictive CDFs
+#'   that end below 1.
 #'
 #' @seealso \code{\link{predict.idrfit}}
 #'
@@ -427,22 +435,27 @@ crps.idr <- function(predictions, y) {
   p <- predictions$points
   cdfs <- predictions$cdf
   n <- nrow(cdfs)
+  m <- ncol(cdfs)
+  # The leading 0 is also the last value of a CDF without jump points.
+  cdfs0 <- cbind(0, cdfs)
   # Row-wise jump weights. Computed with shape-stable column arithmetic:
   # apply(cdfs, 1, diff) would collapse to a vector when ncol(cdfs) == 2 and
   # to numeric(0) when ncol(cdfs) == 1.
-  w <- cbind(
-    cdfs[, 1],
-    cdfs[, -1, drop = FALSE] - cdfs[, -ncol(cdfs), drop = FALSE]
-  )
+  w <- cdfs - cdfs0[, seq_len(m), drop = FALSE]
   y <- rep_len(y, n)
 
-  vapply(
+  scores <- vapply(
     seq_len(n),
     function(i) {
       2 * sum(w[i, ] * ((y[i] < p) - cdfs[i, ] + 0.5 * w[i, ]) * (p - y[i]))
     },
     numeric(1)
   )
+  # The sum is only valid for weights that add up to 1. The integral diverges
+  # for a CDF that ends below 1.
+  scores[cdfs0[, m + 1] < 1] <- Inf
+  scores[is.na(y)] <- NA
+  scores
 }
 
 #' crps method for class 'data.frame'
