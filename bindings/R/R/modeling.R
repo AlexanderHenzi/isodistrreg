@@ -307,10 +307,13 @@ validate <- function(y,
     if (anyNA(weights) || !all(is.finite(weights)) || any(weights < 0)) {
       stop("'weights' must contain only finite non-negative values")
     }
-    if (!any(weights > 0)) {
+    # The computations for one covariate are in single precision, where smaller
+    # weights are zero.
+    smallest <- if (ncol(X) == 1) 2^-150 else 0
+    if (!any(weights > smallest)) {
       stop("at least one weight must be positive")
     }
-    if (!is.null(y_observed) && !any(y_observed & weights > 0)) {
+    if (!is.null(y_observed) && !any(y_observed & weights > smallest)) {
       stop("at least one observation with positive weight must be uncensored")
     }
     weights <- as.double(weights)

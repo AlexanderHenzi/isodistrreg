@@ -240,6 +240,25 @@ test_that("sd and icx orders reject groups with ordered factors", {
   }
 })
 
+test_that("weights that round to zero count as zero", {
+  X <- data.frame(x = as.double(1:4), z = c(1, 3, 2, 4))
+  y <- c(1, 3, 2, 4)
+  tiny <- rep(1e-60, 4)
+  expect_error(
+    idr(y, X["x"], weights = tiny, progress = FALSE),
+    "at least one weight must be positive"
+  )
+  expect_error(
+    idr(y, X["x"], c(1, 0, 0, 0), c(1e-60, 1, 1, 1), progress = FALSE),
+    "at least one observation with positive weight must be uncensored"
+  )
+  # Multivariate fits compute in double precision.
+  expect_equal(
+    idr(y, X, weights = tiny, progress = FALSE)$cdf,
+    idr(y, X, progress = FALSE)$cdf
+  )
+})
+
 test_that("zero-weight observations do not count as uncensored", {
   X <- data.frame(x = as.double(1:3))
   y_observed <- c(TRUE, FALSE, FALSE)
