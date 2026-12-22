@@ -1,4 +1,4 @@
-# isodistrreg (development version)
+# isodistrreg 0.6.3
 
 * R: `crps()` is `Inf` for predictive CDFs that end below 1, as from censored
   fits. It ignored the missing mass, which gave much too good scores.
@@ -10,6 +10,7 @@
 * Python: `IDR.from_cdfs()` needs the new arguments `decreasing` and `X_order`
   to rebuild multivariate models with these settings.
 * Python: multivariate models pickled by earlier versions cannot be loaded.
+* Rust: `empirical_cdf()` and `kaplan_meier()` no longer take the total weight.
 * Subagging only draws observations with positive weight, and fractional
   subsample sizes refer to these. CDFs of uncensored data now end at 1.
 * Univariate fits with many observations per covariate value are more accurate.

@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "isodistrreg"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "approx",
  "bitree",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "isodistrreg-py"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "isodistrreg",
  "itertools",
@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "isodistrreg-r"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "crossbeam-channel",
  "extendr-api",
