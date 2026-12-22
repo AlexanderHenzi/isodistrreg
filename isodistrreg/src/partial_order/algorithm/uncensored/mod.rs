@@ -273,7 +273,14 @@ pub fn algorithm<D: Direction, const HRO: bool>(
                     .iter_mut()
                     .zip(instance.active.iter().zip(&instance.q_scale))
                 {
-                    *slot = q[covariate] * scale;
+                    // A survival that reached 0 stays there and has no weight in the ratio
+                    // problem. Its rows are plain order rows, through which any other target
+                    // would pull up the survivals of its neighbors.
+                    *slot = if HRO && previous_fit[covariate] <= 0.0 {
+                        0.0
+                    } else {
+                        q[covariate] * scale
+                    };
                 }
                 let constraints = Constraints {
                     edges: &instance.edges,
@@ -1045,6 +1052,53 @@ mod test {
             }
             assert_eq!(fit(), first);
         }
+    }
+
+    /// Survivals of the hazard-rate fit can shrink so fast that one is rounded to 0 while its
+    /// covariate still has later observations, which then may not affect other covariates. The
+    /// expected values come from the ratio-PAVA on this chain in 50-digit arithmetic.
+    #[test]
+    fn hazard_rate_survival_at_zero_does_not_affect_neighbors() {
+        let x: Vec<_> = (0..12).map(f64::from).collect();
+        let fit = fit_1d(
+            &x,
+            &[10.0, 1.0, 2.0, 3.0, 5.0, 7.0, 8.0, 11.0, 9.0, 0.0, 4.0, 6.0],
+            &[1.0, 18.9, 2.2, 0.8, 0.3, 0.1, 0.1, 4.6, 0.1, 0.1, 6.3, 0.1],
+            StochasticOrder::HazardRateOrder,
+            false,
+        );
+        let cdf: Vec<_> = fit.cdf(&[6.0]).collect();
+        let expected = [
+            0.0035, 0.012, 0.0164, 0.0189, 0.561, 0.5756, 0.595, 0.6, 1.0, 1.0, 1.0, 1.0,
+        ];
+        for (got, want) in cdf.iter().zip(expected) {
+            assert!((got - want).abs() < 1e-4, "{cdf:?}");
+        }
+    }
+
+    /// The same for a partial order and a decreasing fit. The largest response is at (11, 10),
+    /// and all covariates above (9, 1) have no mass left after the threshold 10.
+    #[test]
+    fn hazard_rate_decreasing_survival_at_zero_does_not_affect_neighbors() {
+        #[rustfmt::skip]
+        let covariates = [
+            7.0, 6.0,  4.0, 3.0,  3.0, 7.0,  9.0, 1.0,  0.0, 4.0,  6.0, 11.0,
+            5.0, 2.0,  10.0, 0.0,  11.0, 10.0,  2.0, 5.0,  1.0, 9.0,  8.0, 8.0,
+        ];
+        let fit = Fit::fit(
+            &covariates,
+            &[2.0, 5.0, 6.0, 10.0, 7.0, 9.0, 0.0, 8.0, 11.0, 4.0, 3.0, 1.0],
+            None,
+            None::<&[f64]>,
+            CovariateGroups::empty(2),
+            StochasticOrder::HazardRateOrder,
+            true,
+            Config::default(),
+            &crate::NoProgress,
+        )
+        .unwrap();
+        let value = fit.cdf_at(&[9.0, 1.0], 10.0);
+        assert!((value - 1.0).abs() < 1e-5, "{value}");
     }
 
     /// The QP is solved on power-of-two-normalized weights, so rescaling all weights
