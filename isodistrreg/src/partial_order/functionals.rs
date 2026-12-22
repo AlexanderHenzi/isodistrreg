@@ -1,5 +1,5 @@
 use crate::functionals::CauchyMeanValueFunctional;
-use crate::partial_order::{BitSet, routines};
+use crate::partial_order::{BitSet, MAX_LOWER_SET_NODES, routines};
 use crate::structures::{Direction, Observation};
 use num_traits::Float as NumFloat;
 use std::collections::HashMap;
@@ -17,6 +17,10 @@ use std::iter::once;
 /// (`partial_order::algorithm::definition`, which asserts the saddle equality on every
 /// evaluation) in `partial_order::algorithm::test` for general posets and in
 /// `total_order::stochastic_dominance::censored::test::differential` for chains.
+///
+/// # Panics
+///
+/// If there are more than [`MAX_LOWER_SET_NODES`] observations.
 pub fn algorithm_pre_sorted<
     D: Direction,
     F: CauchyMeanValueFunctional,
@@ -26,6 +30,10 @@ pub fn algorithm_pre_sorted<
     edges: &[(usize, usize)],
     functional: &F,
 ) -> Vec<F::Value> {
+    if observations.len() == 0 {
+        return Vec::with_capacity(0);
+    }
+
     match (observations.len() - 1) / BitSet::<1>::capacity() {
         0..1 => algorithm_pre_sorted_sized::<D, _, 1, _>(observations, edges, functional),
         1..2 => algorithm_pre_sorted_sized::<D, _, 2, _>(observations, edges, functional),
@@ -35,10 +43,9 @@ pub fn algorithm_pre_sorted<
         16..32 => algorithm_pre_sorted_sized::<D, _, 32, _>(observations, edges, functional),
         32..64 => algorithm_pre_sorted_sized::<D, _, 64, _>(observations, edges, functional),
         64..128 => algorithm_pre_sorted_sized::<D, _, 128, _>(observations, edges, functional),
-        _ => unimplemented!(
-            "data set is too large, largest supported is n = {}",
-            BitSet::<128>::capacity(),
-        ),
+        _ => {
+            unimplemented!("data set is too large, largest supported is n = {MAX_LOWER_SET_NODES}",)
+        }
     }
 }
 
@@ -273,6 +280,12 @@ mod test {
     use crate::functionals::Average;
     use crate::partial_order::functionals::algorithm_pre_sorted;
     use crate::structures::{Increasing, Observation};
+
+    #[test]
+    fn empty() {
+        let result = algorithm_pre_sorted::<Increasing, _, f64>([].into_iter(), &[], &Average);
+        assert!(result.is_empty());
+    }
 
     #[test]
     fn chain() {

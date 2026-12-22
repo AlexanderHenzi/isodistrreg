@@ -1,7 +1,8 @@
 use crate::functionals::{ClippingWrapper, KaplanMeier, TotalCmp};
 use crate::partial_order::routines::{compute_transitive_closure, derive_transitive_reduction};
 use crate::partial_order::{
-    AlgorithmOutput, BitSet, CensoredContext, OrderingInfo, QualityIndicators, functionals,
+    AlgorithmOutput, BitSet, CensoredContext, MAX_LOWER_SET_NODES, OrderingInfo, QualityIndicators,
+    functionals,
 };
 use crate::progress::ProgressTracker;
 use crate::structures::{Direction, Observation};
@@ -11,6 +12,10 @@ use crate::structures::{Direction, Observation};
 /// each threshold via Kaplan-Meier with clipping, so `X`/`Y` flow through at the caller's
 /// precision (no f64 widening). `X: PartialOrd` is consumed by the transitive-reduction step
 /// and `Y` carries through to `KaplanMeier<Y>: Functional` (whose bounds we propagate here).
+///
+/// # Panics
+///
+/// If there are more than [`MAX_LOWER_SET_NODES`] distinct covariates.
 #[must_use]
 pub fn algorithm<D: Direction, X: PartialOrd, Y: Default + Sync + Send + TotalCmp>(
     context: &CensoredContext<X, Y>,
@@ -38,10 +43,9 @@ pub fn algorithm<D: Direction, X: PartialOrd, Y: Default + Sync + Send + TotalCm
         16..32 => algorithm_inner::<D, 32, X, Y>(context, progress),
         32..64 => algorithm_inner::<D, 64, X, Y>(context, progress),
         64..128 => algorithm_inner::<D, 128, X, Y>(context, progress),
-        _ => unimplemented!(
-            "data set is too large, largest supported is n = {}",
-            BitSet::<128>::capacity(),
-        ),
+        _ => {
+            unimplemented!("data set is too large, largest supported is n = {MAX_LOWER_SET_NODES}",)
+        }
     }
 }
 

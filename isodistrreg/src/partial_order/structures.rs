@@ -4,7 +4,7 @@ use crate::partial_order::prediction::Interpolation;
 use crate::partial_order::preprocessing::{
     preprocess_censored, preprocess_uncensored, unify_group_orders, validate,
 };
-use crate::partial_order::{censored, uncensored};
+use crate::partial_order::{MAX_LOWER_SET_NODES, censored, uncensored};
 use crate::routines::{empirical_cdf, kaplan_meier, transpose};
 use crate::structures::{Observation, StochasticOrder};
 use crate::{
@@ -379,6 +379,10 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                             },
                         };
                         Ok(empty)
+                    } else if algorithm_context.n_covariate() > MAX_LOWER_SET_NODES {
+                        Err(Error::NotImplemented(
+                            "censoring is supported for at most 8192 distinct partially ordered covariates",
+                        ))
                     } else {
                         // The censored solver needs no quadratic program (Kaplan-Meier
                         // with clipping) — it runs
@@ -931,7 +935,8 @@ pub struct QualityIndicators {
 #[cfg(test)]
 mod test {
     use super::Fit;
-    use crate::partial_order::{Config, CovariateGroups, SolverSettings};
+    use crate::error::Error;
+    use crate::partial_order::{Config, CovariateGroups, MAX_LOWER_SET_NODES, SolverSettings};
     use crate::structures::StochasticOrder;
     use crate::{IsotonicDistributionalRegressionFit, NoProgress};
 
@@ -1044,6 +1049,27 @@ mod test {
         )
         .unwrap();
         assert_eq!(fit.thresholds().len(), 2);
+    }
+
+    /// More distinct covariates than the bitsets can index are an error, not a panic.
+    #[test]
+    fn test_censored_above_capacity_is_an_error() {
+        let n = MAX_LOWER_SET_NODES + 1;
+        let covariates: Vec<_> = (0..n).flat_map(|i| [i as f64, i as f64]).collect();
+        let responses: Vec<_> = (0..n).map(|i| (i % 2) as f64).collect();
+        let observed: Vec<_> = (0..n).map(|i| i % 3 > 0 || i % 2 == 0).collect();
+        let result = Fit::<f64, f64>::fit::<f64>(
+            &covariates,
+            &responses,
+            Some(&observed),
+            None,
+            CovariateGroups::empty(2),
+            StochasticOrder::StochasticDominance,
+            false,
+            Config::default(),
+            &NoProgress,
+        );
+        assert!(matches!(result, Err(Error::NotImplemented(_))));
     }
 
     /// `global_cdf` is the pooled Kaplan-Meier with one value per threshold —

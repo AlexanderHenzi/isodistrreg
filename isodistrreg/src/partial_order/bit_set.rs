@@ -4,6 +4,11 @@ use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, N
 
 type Word = u64;
 
+/// Largest number of nodes for the solvers that enumerate lower sets: the fit on censored
+/// responses, where the nodes are the distinct covariates, and
+/// [`tonic_regression_pre_sorted`](crate::partial_order::tonic_regression_pre_sorted).
+pub const MAX_LOWER_SET_NODES: usize = BitSet::<128>::capacity();
+
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub struct BitSet<const B: usize> {
     words: [Word; B],
