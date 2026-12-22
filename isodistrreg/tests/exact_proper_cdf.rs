@@ -58,8 +58,7 @@ fn kaplan_meier_completing_data_ends_exactly_at_one() {
         obs(3.0, true, 0.45),
         obs(4.0, true, 0.7),
     ];
-    let total: f32 = 0.1 + 0.3 + 0.45 + 0.7;
-    let result = kaplan_meier(observations.into_iter(), total);
+    let result = kaplan_meier(observations.into_iter());
     assert_eq!(
         *result.last().unwrap(),
         1.0,
@@ -71,7 +70,7 @@ fn kaplan_meier_completing_data_ends_exactly_at_one() {
 fn kaplan_meier_trailing_censoring_stays_below_one() {
     // Last positive-weight observation censored => mass remains beyond the grid.
     let observations = vec![obs(1.0, true, 0.3), obs(2.0, false, 0.1)];
-    let result = kaplan_meier(observations.into_iter(), 0.4);
+    let result = kaplan_meier(observations.into_iter());
     assert!(
         *result.last().unwrap() < 1.0,
         "trailing censoring must keep the sub-CDF below 1, got {result:?}"

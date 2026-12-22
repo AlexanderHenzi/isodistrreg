@@ -36,7 +36,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         // Single covariate -> a single Kaplan-Meier curve. Censored responses are
         // snapped onto event thresholds during preprocessing, so the curve has exactly
         // one value per threshold.
-        return kaplan_meier(observations.iter().copied(), covariate_statistics[0].weight);
+        return kaplan_meier(observations.iter().copied());
     }
 
     // At least two thresholds

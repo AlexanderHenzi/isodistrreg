@@ -246,35 +246,43 @@ pub fn empirical_cdf<C, Y, I: Into<Observation<C, Y, (), f32>>>(
 /// all in-tree callers produce.
 pub fn kaplan_meier<C, R: Copy + PartialEq>(
     observations: impl Iterator<Item = Observation<C, R, bool, f32>>,
-    total_weight: f32,
 ) -> Vec<f32> {
+    let observations: Vec<_> = observations.collect();
+    // The weight remaining after each observation, summed from the last one backwards. This
+    // is positive until no weight remains and exactly 0 from then on, so survival reaches
+    // exactly 0 iff the last positive-weight observation is observed. Subtracting from the
+    // total instead leaves the round-off of the large sums in the small ones, which can then
+    // reach 0 early or not at all.
+    let mut remaining_weights = vec![0.0; observations.len()];
+    // f64, because the rounding errors of an f32 sum add up
+    let mut weight_sum = 0.0_f64;
+    for (remaining, o) in remaining_weights.iter_mut().zip(&observations).rev() {
+        *remaining = weight_sum as f32;
+        weight_sum += f64::from(o.weight);
+    }
+
     let mut cdfs = Vec::new();
-    let mut survival: f32 = 1.0;
-    let mut remaining_weight = total_weight;
     let mut previous = None;
-    // Survival reaches exactly 0 iff the last positive-weight observation is observed
-    // (its factor is then exactly `1 - w/w`) — a purely combinatorial condition. Track
-    // it so the final value can be pinned: the f32 running weight subtraction drifts,
-    // leaving the product a few ulps off where mathematics says exactly 0.
-    let mut last_positive_observed = false;
-    for o in observations {
+    let mut survival: f32 = 1.0;
+    // The survival and the remaining weight just after the latest censoring. The factors of
+    // the events since then telescope to one quotient of remaining weights. A product of one
+    // rounded factor per event would drift: similar factors all round the same way.
+    let (mut base_survival, mut base_weight) = (survival, weight_sum as f32);
+    for (o, remaining_weight) in observations.into_iter().zip(remaining_weights) {
         // A response's value is final only once its tied group is complete.
         match previous.replace(o.y) {
             Some(value) if value != o.y => cdfs.push(survival),
             _ => {}
         }
-        if o.observed {
-            survival *= 1.0 - o.weight / remaining_weight;
-        }
-        remaining_weight -= o.weight;
         if o.weight > 0.0 {
-            last_positive_observed = o.observed;
+            if o.observed {
+                survival = base_survival * (remaining_weight / base_weight);
+            } else {
+                (base_survival, base_weight) = (survival, remaining_weight);
+            }
         }
     }
     if previous.is_some() {
-        if last_positive_observed {
-            survival = 0.0;
-        }
         cdfs.push(survival);
     }
     // Clamping for numerics
@@ -635,6 +643,8 @@ pub fn lexicographic_cmp<T: PartialOrd>(left: &[T], right: &[T]) -> Ordering {
 mod test {
     use super::*;
     use crate::structures::{Decreasing, Increasing};
+    use rand::rngs::StdRng;
+    use rand::{RngExt, SeedableRng};
 
     /// One Kaplan-Meier value per unique response; within a tie, deaths apply before
     /// censorings leave the at-risk set.
@@ -648,22 +658,73 @@ mod test {
         };
 
         // death@1, censor@1, death@2: S(1) = 2/3, S(2) = 2/3 * 0 -> CDF [1/3, 1].
-        let cdf = kaplan_meier(
-            [obs(1.0, true), obs(1.0, false), obs(2.0, true)].into_iter(),
-            3.0,
-        );
+        let cdf = kaplan_meier([obs(1.0, true), obs(1.0, false), obs(2.0, true)].into_iter());
         assert_eq!(cdf.len(), 2);
         assert!((cdf[0] - 1.0 / 3.0).abs() < 1e-6, "{cdf:?}");
         assert!((cdf[1] - 1.0).abs() < 1e-6, "{cdf:?}");
 
         // Tied deaths fold into their group's value: ECDF of {1, 1, 2} = [2/3, 1].
-        let cdf = kaplan_meier(
-            [obs(1.0, true), obs(1.0, true), obs(2.0, true)].into_iter(),
-            3.0,
-        );
+        let cdf = kaplan_meier([obs(1.0, true), obs(1.0, true), obs(2.0, true)].into_iter());
         assert_eq!(cdf.len(), 2);
         assert!((cdf[0] - 2.0 / 3.0).abs() < 1e-6, "{cdf:?}");
         assert!((cdf[1] - 1.0).abs() < 1e-6, "{cdf:?}");
+    }
+
+    /// The survival is not a product of one rounded factor per event: it stays accurate
+    /// for many observations, with a single censored one as well as with many.
+    #[test]
+    fn kaplan_meier_does_not_drift() {
+        let n = 100_000;
+        let check = |observed: &dyn Fn(usize) -> bool, weights: [f32; 2], tolerance: f64| {
+            // Neither value of the weights has a pattern in the responses
+            let weight = |i: usize| weights[(i * i / 7) % 2];
+            let observations = (0..n).map(|y| Observation {
+                x: (),
+                y,
+                observed: observed(y),
+                weight: weight(y),
+            });
+            let total: f64 = (0..n).map(|i| f64::from(weight(i))).sum();
+            let cdf = kaplan_meier(observations);
+            let (mut survival, mut remaining) = (1.0, total);
+            for (i, &value) in cdf.iter().enumerate() {
+                let at_risk = remaining;
+                remaining -= f64::from(weight(i));
+                if observed(i) {
+                    survival *= remaining / at_risk;
+                }
+                assert!(
+                    (f64::from(value) - (1.0 - survival)).abs() < tolerance,
+                    "index {i}: {value} instead of {}",
+                    1.0 - survival,
+                );
+            }
+        };
+        for weights in [[1.0, 1.0], [0.1, 0.2], [1.0, 1.1]] {
+            check(&|i| i < n - 1, weights, 1e-6);
+            check(&|i| i % 3 != 0, weights, 1e-5);
+        }
+    }
+
+    /// Unequal weights, whose f32 sums round: mass remains after
+    /// the last observation, a censored one.
+    #[test]
+    fn kaplan_meier_with_censored_tail_stays_below_one() {
+        let n = 200_000;
+        let mut rng = StdRng::seed_from_u64(0);
+        for repetition in 0..20 {
+            let observations: Vec<_> = (0..n)
+                .map(|y| Observation {
+                    x: (),
+                    y,
+                    observed: rng.random_bool(0.5) && y < n - 1,
+                    weight: rng.random_range(0.1..5.0f32),
+                })
+                .collect();
+            let cdf = kaplan_meier(observations.into_iter());
+            assert!(cdf.is_sorted());
+            assert!(*cdf.last().unwrap() < 1.0, "repetition {repetition}");
+        }
     }
 
     /// The final cumulative value is total/total: exactly 1.0, independent of

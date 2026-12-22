@@ -392,15 +392,13 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                             algorithm_context.n_threshold(),
                             algorithm_context.n_covariate(),
                         );
-                        let global_cdf = kaplan_meier(
-                            (0..algorithm_context.n()).map(|i| Observation {
+                        let global_cdf =
+                            kaplan_meier((0..algorithm_context.n()).map(|i| Observation {
                                 x: (),
                                 y: algorithm_context.y[i],
                                 observed: algorithm_context.y_observed[i],
                                 weight: algorithm_context.weight[i] as f32,
-                            }),
-                            algorithm_context.weight.iter().copied().sum::<f64>() as f32,
-                        );
+                            }));
 
                         let output = Fit {
                             increasing: !decreasing,

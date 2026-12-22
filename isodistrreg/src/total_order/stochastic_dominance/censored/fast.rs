@@ -130,10 +130,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     }
     if context.n_covariate() == 1 {
         // Single covariate -> a single empirical cdf
-        return kaplan_meier(
-            context.observations.iter().copied(),
-            context.covariate_statistics[0].weight,
-        );
+        return kaplan_meier(context.observations.iter().copied());
     }
 
     // Collects final estimate
@@ -162,7 +159,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     // intervals to exactly 0 the moment they complete. None of the early returns above
     // need it: `single_response` already pins its completed covariates (`share = 1.0`)
     // and all-1.0 blocks never merge under the strict pooling comparison, `kaplan_meier`
-    // tracks `last_positive_observed`, and `finalize_for_single_uncensored` emits
+    // reaches a survival of exactly 0, and `finalize_for_single_uncensored` emits
     // literal 0.0/1.0.
     let completion = CompletionIndex::new(&context.observations, context.n_covariate());
 
