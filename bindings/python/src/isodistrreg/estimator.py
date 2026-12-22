@@ -99,10 +99,12 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
     Conditional CDF values are computed in single precision (``float32``)
     regardless of the input dtypes; see the ``isodistrreg`` README.
 
-    The inherited :meth:`score` is the coefficient of determination of
+    The default :meth:`score` is the coefficient of determination of
     :meth:`predict`, i.e. of the estimated conditional means. It ignores the
     rest of the estimated distribution and is only a crude summary of a
-    distributional fit.
+    distributional fit. It is undefined for right-censored responses: model
+    selection on those needs a ``scoring`` callable that takes the censoring
+    into account.
 
     References
     ----------
@@ -294,6 +296,52 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
         """
         covariates = self._check_covariates(X)
         return self._fit.predict(covariates)
+
+    def score(
+        self,
+        X: npt.ArrayLike,
+        y: npt.ArrayLike,
+        sample_weight: npt.ArrayLike | None = None,
+    ) -> float:
+        """Coefficient of determination :math:`R^2` of :meth:`predict`.
+
+        Undefined for right-censored responses. To cross-validate or tune on
+        those, pass a structured ``y`` and set the ``scoring`` parameter of the
+        scikit-learn tool to a callable ``(estimator, X, y)`` that takes the
+        censoring into account.
+
+        Parameters
+        ----------
+        X : array-like of shape (n_samples, n_features)
+            Test covariates.
+        y : array-like of shape (n_samples,)
+            Test responses; a structured array as accepted by :meth:`fit` if
+            all its events are observed. Censoring that was passed to
+            :meth:`fit` as ``y_observed`` is unknown here: the times of a plain
+            ``y`` are all scored as observed responses.
+        sample_weight : array-like of shape (n_samples,), default=None
+            Weights of the test responses.
+
+        Returns
+        -------
+        score : float
+            :math:`R^2` of ``self.predict(X)`` with respect to ``y``.
+
+        Raises
+        ------
+        ValueError
+            If ``y`` is a structured array with censored responses.
+        """
+        y, y_observed = split_censored_outcome(y)
+        if y_observed is not None and not np.all(y_observed):
+            raise ValueError(
+                "the default score, the R^2 of the predicted means, is undefined for "
+                "right-censored responses; set the `scoring` parameter of "
+                "cross_val_score, GridSearchCV etc. to a callable (estimator, X, y) "
+                "that takes the censoring into account"
+            )
+        _reject_temporal(y, sample_weight)
+        return float(super().score(X, y, sample_weight=sample_weight))
 
     def cdf(self, X: npt.ArrayLike) -> npt.NDArray[np.float32]:
         """Estimate the conditional CDF of each row of ``X`` on the threshold grid.

@@ -174,6 +174,14 @@ survival = IsotonicDistributionalRegressor().fit(X, y, y_observed=observed)
 survival.cdf_at(X[:3], 1.0)               # shape (3,)
 ```
 
+The default score, the R^2 of `predict`, is undefined for right-censored
+responses. To cross-validate or tune on those, pass the structured `y` and set
+`scoring` to a callable `(estimator, X, y)` that takes the censoring into account,
+for example a concordance index or a Brier score based on `cdf_at`. The default
+score raises an error if a structured `y` has censored entries, but it cannot see
+an indicator passed to `fit` as `y_observed`: it would then treat censoring times
+as observed responses.
+
 Under scikit-learn's metadata routing, request the per-sample arguments as
 usual, e.g. `model.set_fit_request(sample_weight=True)`.
 

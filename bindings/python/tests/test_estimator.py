@@ -15,7 +15,12 @@ pytest.importorskip("sklearn")
 import sklearn
 from sklearn.base import clone
 from sklearn.exceptions import NotFittedError
-from sklearn.model_selection import GridSearchCV, KFold, cross_validate
+from sklearn.model_selection import (
+    GridSearchCV,
+    KFold,
+    cross_val_score,
+    cross_validate,
+)
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils._param_validation import InvalidParameterError
@@ -205,6 +210,52 @@ class TestFit:
         X, y = data2d
         with pytest.raises(ValueError, match=match):
             IsotonicDistributionalRegressor(covariate_order=order).fit(X, y)
+
+
+class TestScore:
+    @staticmethod
+    def structured(time, event):
+        y = np.empty(len(time), dtype=[("event", "?"), ("time", "f8")])
+        y["time"], y["event"] = time, event
+        return y
+
+    def test_fully_observed_structured_y_scores_like_plain_y(self, data):
+        X, y = data
+        structured = self.structured(y, True)
+        est = IsotonicDistributionalRegressor().fit(X, y)
+        w = np.arange(40.0)
+        assert est.score(X, structured) == est.score(X, y)
+        assert est.score(X, structured, sample_weight=w) == est.score(X, y, w)
+        np.testing.assert_array_equal(
+            cross_val_score(est, X, structured), cross_val_score(est, X, y)
+        )
+        search = GridSearchCV(est, {"decreasing": [True, False]}).fit(X, structured)
+        assert search.best_params_["decreasing"] is False
+
+    def test_censored_structured_y_needs_a_scoring(self, data):
+        X, y = data
+        structured = self.structured(y, np.arange(40) % 4 != 0)
+        est = IsotonicDistributionalRegressor().fit(X, structured)
+        with pytest.raises(ValueError, match="`scoring`"):
+            est.score(X, structured)
+
+        def share_ranked_correctly(estimator, X, y):
+            risk = estimator.cdf_at(X, 1.0)
+            earlier = (y["time"][:, None] < y["time"]) & y["event"][:, None]
+            return np.mean((risk[:, None] >= risk)[earlier])
+
+        scores = cross_val_score(est, X, structured, scoring=share_ranked_correctly)
+        assert np.all(scores > 0.5)
+
+    @pytest.mark.parametrize("dtype", ["timedelta64[D]", "datetime64[D]"])
+    def test_temporal_input_is_rejected_with_the_core_hint(self, data, dtype):
+        X, y = data
+        temporal = (y * 100).astype("int64").astype(dtype)
+        est = IsotonicDistributionalRegressor().fit(X, y)
+        with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+            est.score(X, temporal)
+        with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+            est.score(X, y, sample_weight=temporal)
 
 
 class TestPredictionMethods:
