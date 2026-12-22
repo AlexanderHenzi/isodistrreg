@@ -113,9 +113,7 @@ pub fn unify_group_orders<X: Float>(
                 result.extend(group_elements);
                 result[previous_len..].sort_unstable_by(|l, r| r.total_cmp(l));
                 // ... and compute their cumulative sum
-                for k in previous_len + 1..result.len() {
-                    result[k] = result[k] + result[k - 1];
-                }
+                cumulative_sum(&mut result[previous_len..]);
             }
         }
     }
@@ -123,6 +121,48 @@ pub fn unify_group_orders<X: Float>(
     result
         .into_iter()
         .chain(covariate_groups.ungrouped.iter().map(|&c| covariate[c]))
+}
+
+/// Replace each value with the sum of all values up to and including it.
+///
+/// The sums get compared between covariates. Decimal fractions have no exact binary
+/// representation, so sums that should be equal, such as 0.6 + 0.2 and 0.7 + 0.1, can differ in
+/// their last bits however accurately they are computed. Hence each sum is rounded to a number
+/// of decimals that leaves out those bits.
+fn cumulative_sum<X: Float>(values: &mut [X]) {
+    // Significant digits to keep, of the 15 that survive a conversion to f64
+    const DIGITS: f64 = 13.0;
+    // An f32 is too coarse for this rounding: seven digits do not tell sums of ordinary data
+    // apart. Read it as the shortest decimal number that it represents, which f64 sums keep.
+    let widen = |value: X| {
+        if size_of::<X>() == size_of::<f64>() {
+            value.to_f64().unwrap()
+        } else {
+            value.to_f32().unwrap().to_string().parse().unwrap()
+        }
+    };
+
+    let Some((first, rest)) = values.split_first_mut() else {
+        return;
+    };
+    let mut sum: f64 = widen(*first);
+    // The rounding errors scale with the largest number that entered the sum
+    let mut magnitude = sum.abs();
+    for value in rest {
+        let term = widen(*value);
+        sum += term;
+        magnitude = magnitude.max(term.abs()).max(sum.abs());
+
+        let scale = 10.0_f64.powi((DIGITS - magnitude.log10().ceil()) as i32);
+        // Large sums are not rounded to tens, which keeps those of whole numbers exact. The
+        // scale is infinite for magnitudes close to zero.
+        let rounded = if scale >= 1.0 && scale.is_finite() {
+            (sum * scale).round() / scale
+        } else {
+            sum
+        };
+        *value = X::from(rounded).unwrap();
+    }
 }
 
 /// Group rows of X; for each unique covariate row keep all responses and sum of weights.
@@ -479,7 +519,8 @@ fn group_by_covariate_censored<X: Float, Y: Float, W: Float>(
 
 #[cfg(test)]
 mod test {
-    use super::preprocess_censored;
+    use super::{preprocess_censored, unify_group_orders};
+    use crate::Float;
     use crate::partial_order::CovariateGroups;
 
     /// -0.0 equals 0.0, so an observation censored at -0.0 is still at risk at an event at 0.0.
@@ -496,5 +537,72 @@ mod test {
         assert_eq!(context.y, [0, 0, 1]);
         assert_eq!(context.y_observed, [true, false, true]);
         assert_eq!(context.x_weight, [3.0]);
+    }
+
+    fn icx_sums<X: Float>(covariate: [X; 3]) -> Vec<X> {
+        let groups = CovariateGroups::parse([("icx", [0, 1, 2])], 3).unwrap();
+        unify_group_orders(&covariate, &groups).collect()
+    }
+
+    /// The exact partial sums of the first row are at most those of the second in both
+    /// precisions, while plain running sums end with the opposite order in the last bit.
+    #[test]
+    fn icx_sums_keep_their_order() {
+        let (lower, upper) = (icx_sums([1.2, 0.5, 0.3]), icx_sums([1.2, 0.6, 0.2]));
+        assert!(lower.iter().zip(&upper).all(|(l, u)| l <= u));
+
+        let (lower, upper) = (icx_sums([1.7_f32, 0.7, 0.2]), icx_sums([1.7_f32, 0.8, 0.1]));
+        assert!(lower.iter().zip(&upper).all(|(l, u)| l <= u));
+    }
+
+    /// Decimal fractions have no exact binary representation, so equal sums of them can differ in
+    /// both the binary inputs and their exact sums.
+    #[test]
+    fn equal_icx_sums_of_decimals_compare_equal() {
+        for (l, u) in [
+            ([0.6, 0.2, 0.0], [0.7, 0.1, 0.0]),
+            ([0.4, 0.4, 0.0], [0.7, 0.1, 0.0]),
+            ([0.9, 0.4, 0.4], [0.9, 0.7, 0.1]),
+            ([0.8, 0.8, 0.8], [0.9, 0.8, 0.7]),
+            ([0.3, 0.1, -0.4], [0.2, 0.2, -0.4]),
+            ([1200.35, 0.25, -3.1], [1200.4, 0.2, -3.1]),
+        ] {
+            assert_eq!(icx_sums(l)[2], icx_sums(u)[2], "{l:?} {u:?}");
+            let narrow = |row: [f64; 3]| icx_sums(row.map(|v| v as f32))[2];
+            assert_eq!(narrow(l), narrow(u), "{l:?} {u:?}");
+        }
+        // Whole numbers stay exact
+        assert_eq!(icx_sums([9e15, 1.0, 1.0]), [9e15, 9e15 + 1.0, 9e15 + 2.0]);
+        assert_eq!(icx_sums([1e-310, 1e-310, 0.0]), [1e-310, 2e-310, 2e-310]);
+    }
+
+    /// Sums that differ in the seventh digit remain different in single precision.
+    #[test]
+    fn f32_icx_sums_keep_their_digits() {
+        let (lower, upper) = (
+            icx_sums([1000.25_f32, 234.75, 0.0]),
+            icx_sums([1000.25_f32, 234.753, 0.0]),
+        );
+        assert!(lower[1] < upper[1], "{lower:?} {upper:?}");
+        // The first is higher in the first value and lower in the sum
+        let (left, right) = (
+            icx_sums([1000.125_f32, 234.44, 0.0]),
+            icx_sums([1000.123_f32, 234.443, 0.0]),
+        );
+        assert!(
+            left[0] > right[0] && left[1] < right[1],
+            "{left:?} {right:?}"
+        );
+    }
+
+    #[test]
+    fn icx_sums_of_infinite_values() {
+        let infinity = f64::INFINITY;
+        assert_eq!(icx_sums([1.0, infinity, 2.0]), [infinity; 3]);
+        assert_eq!(icx_sums([-infinity, 1.0, 2.0]), [2.0, 3.0, -infinity]);
+        assert_eq!(
+            icx_sums([f32::MAX; 3]),
+            [f32::MAX, f32::INFINITY, f32::INFINITY]
+        );
     }
 }
