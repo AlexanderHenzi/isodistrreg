@@ -9,23 +9,23 @@ consistent, but that the returned solution likely doesn't satisfy this assumptio
 plain_survival_isotonic_distributional_regression(X, y, y_observed, weights)
 }
 \arguments{
-\item{X}{Double vector of scalar covariates.}
+\item{X}{Double vector of scalar covariates, all distinct.}
 
-\item{y}{Double vector of response values.}
+\item{y}{Double vector of response values, all distinct.}
 
 \item{y_observed}{Integer vector: 1 for observed, 0 for censored.}
 
 \item{weights}{Double vector of non-negative weights. All vectors must have equal length.}
 }
 \value{
-Numeric matrix. The (i, j) entry gives the fitted CDF at (unique) response j for
-  (unique) covariate i.
+Numeric matrix. The (i, j) entry gives the fitted CDF at the j'th smallest response
+  for the i'th smallest covariate.
 }
 \description{
 Computes the plain survival isotonic distributional regression (plain survival IDR) under the
 hazard rate order assumption for totally ordered covariates when some responses are right
 censored. Returns the fitted cumulative distribution evaluated at each response threshold for
-each unique covariate.
+each covariate. Ties are not supported, neither in the covariates nor in the responses.
 }
 \details{
 This method is provided for completeness and to make the S-IDR publication easier to reproduce,

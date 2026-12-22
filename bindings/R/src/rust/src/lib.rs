@@ -501,6 +501,16 @@ fn parse_observed(y_observed: &Robj) -> Vec<bool> {
         .collect()
 }
 
+/// Whether a value occurs more than once among the observations with positive weight.
+fn has_ties(values: &[f64], weights: &[f64]) -> bool {
+    let mut values: Vec<_> = izip!(values, weights)
+        .filter(|&(_, &w)| w > 0.0)
+        .map(|(&v, _)| v)
+        .collect();
+    values.sort_unstable_by(f64::total_cmp);
+    values.windows(2).any(|pair| pair[0] == pair[1])
+}
+
 /// Compute an isotonic regression of a probability given by Kaplan-Meier estimators (= one
 /// threshold of S-IDR).
 ///
@@ -579,14 +589,14 @@ fn survival_isotonic_distributional_regression_threshold(
 /// Computes the plain survival isotonic distributional regression (plain survival IDR) under the
 /// hazard rate order assumption for totally ordered covariates when some responses are right
 /// censored. Returns the fitted cumulative distribution evaluated at each response threshold for
-/// each unique covariate.
+/// each covariate. Ties are not supported, neither in the covariates nor in the responses.
 ///
-/// @param X Double vector of scalar covariates.
-/// @param y Double vector of response values.
+/// @param X Double vector of scalar covariates, all distinct.
+/// @param y Double vector of response values, all distinct.
 /// @param y_observed Integer vector: 1 for observed, 0 for censored.
 /// @param weights Double vector of non-negative weights. All vectors must have equal length.
-/// @returns Numeric matrix. The (i, j) entry gives the fitted CDF at (unique) response j for
-///   (unique) covariate i.
+/// @returns Numeric matrix. The (i, j) entry gives the fitted CDF at the j'th smallest response
+///   for the i'th smallest covariate.
 /// @examples
 /// plain_survival_isotonic_distributional_regression(as.double(1:4), c(2, 1, 4, 3),
 ///   as.integer(c(0, 1, 0, 1)), c(1, 2, 1, 1))
@@ -599,6 +609,8 @@ fn plain_survival_isotonic_distributional_regression(
     y_observed: Robj,
     weights: &[f64],
 ) -> RMatrix<f64> {
+    assert!(!has_ties(X, weights), "'X' must not contain ties");
+    assert!(!has_ties(y, weights), "'y' must not contain ties");
     let observed = parse_observed(&y_observed);
     let ((n_covariate, n_threshold), result) =
         total_order::stochastic_dominance::censored_nonrecursive(X, y, &observed, weights)

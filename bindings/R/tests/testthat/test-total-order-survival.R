@@ -35,3 +35,24 @@ test_that("survival threshold functions reject a NaN threshold", {
     "'threshold'"
   )
 })
+
+test_that("the plain survival function reports ties as unsupported", {
+  y_observed <- c(1L, 1L, 0L, 1L)
+  w <- rep(1, 4)
+  expect_error(
+    plain_survival(c(1, 1, 2, 3), c(1, 2, 3, 4), y_observed, w),
+    "'X' must not contain ties"
+  )
+  expect_error(
+    plain_survival(c(1, 2, 3, 4), c(1, 3, 1, 4), y_observed, w),
+    "'y' must not contain ties"
+  )
+  # Except where only one of the observations has weight.
+  y_observed <- c(1L, 0L, 1L, 1L)
+  w <- c(1, 0, 1, 1)
+  expected <- plain_survival(c(1, 3, 4), c(2, 4, 3), y_observed[-2], w[-2])
+  expect_equal(plain_survival(c(1, 1, 3, 4), c(2, 1, 4, 3), y_observed, w),
+               expected)
+  expect_equal(plain_survival(c(1, 2, 3, 4), c(2, 2, 4, 3), y_observed, w),
+               expected)
+})

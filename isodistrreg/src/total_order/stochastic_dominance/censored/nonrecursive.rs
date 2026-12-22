@@ -44,26 +44,6 @@ fn algorithm_inner(
 ) -> Result<((usize, usize), Vec<f64>), Error> {
     validate(x.as_chunks::<1>().0, y, Some(observed), Some(weight))?;
 
-    // Check that covariate and responses are unique
-    assert_eq!(
-        {
-            let mut clone = y.to_vec();
-            clone.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-            clone.dedup();
-            clone.len()
-        },
-        y.len(),
-    );
-    assert_eq!(
-        {
-            let mut clone = x.to_vec();
-            clone.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-            clone.dedup();
-            clone.len()
-        },
-        x.len(),
-    );
-
     let AlgorithmInput {
         y: response,
         x: covariate,
@@ -72,6 +52,9 @@ fn algorithm_inner(
         n_covariate,
         n_threshold,
     } = format_censored(x, y, observed, weight)?;
+    // Observations with zero weight are gone by now and may repeat a value.
+    assert_eq!(n_covariate, covariate.len(), "covariates must be unique");
+    assert_eq!(n_threshold, response.len(), "responses must be unique");
 
     // Zero-weight observations were dropped by `format_censored`; everything below
     // runs on the filtered length.
