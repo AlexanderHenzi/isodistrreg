@@ -66,7 +66,8 @@ class IDR:
         full sample size when ``replace=True`` (the classic bootstrap). The full size without
         replacement would reproduce the plain fit and is rejected when ``subsamples > 1``.
     settings:
-        Optional dictionary with settings for the fit, depends on the dimension of X.
+        Optional dictionary with settings for the fit, depends on the dimension of X. The only key,
+        "solver_settings", is for the partial-order solver, so it is rejected for univariate covariates without X_order.
     """
 
     def __init__(

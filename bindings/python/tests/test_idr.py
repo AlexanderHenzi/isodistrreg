@@ -500,3 +500,17 @@ def test_settings_osqp_settings_names_its_replacement():
     y = np.array([10.0, 20.0, 30.0])
     with pytest.raises(ValueError, match="solver_settings"):
         IDR(y, X, settings={"osqp_settings": {"max_iter": 100}})
+
+
+@pytest.mark.parametrize("shape", [(3,), (3, 1)])
+@pytest.mark.parametrize("solver_settings", [{}, {"max_iter": 100}])
+def test_solver_settings_are_rejected_for_univariate_covariates(shape, solver_settings):
+    # They belong to the partial-order solver, whose predictions differ from those of
+    # the total-order solver that univariate covariates get.
+    x, y = np.array([1.0, 2.0, 4.0]).reshape(shape), [1.0, 3.0, 2.0]
+    settings = {"solver_settings": solver_settings}
+    with pytest.raises(ValueError, match="different covariate dimension"):
+        IDR(y, x, settings=settings)
+    # With an order, the partial-order solver is what was asked for.
+    fit = IDR(y, x, X_order=[("comp", [0])], settings=settings)
+    assert "order='partial'" in repr(fit)

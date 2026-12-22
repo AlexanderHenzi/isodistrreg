@@ -109,7 +109,9 @@ use std::sync::Mutex;
 ///     Solver settings. For multivariate covariates this may contain an
 ///     ``"solver_settings"`` dict with keys ``"verbose"`` (bool),
 ///     ``"eps_abs"`` (float), ``"eps_rel"`` (float), ``"max_iter"``
-///     (int). Univariate covariates currently have no tunable knobs.
+///     (int). Univariate covariates currently have no tunable knobs, and
+///     ``"solver_settings"`` is rejected for them unless ``X_order`` is
+///     given.
 /// seed : int, optional
 ///     Random seed for reproducibility. Only relevant when (su)bagging is
 ///     active (i.e. when ``subsamples`` is set).
@@ -760,7 +762,10 @@ fn fit_typed<X: Float + Element, Y: Float + Element, W: Float + Element>(
                 fit,
                 squeeze: x_parsed.squeeze,
             }),
-            (_, covariate_groups, Left(settings) | Both(settings, _)) => {
+            // Solver settings do not select the partial-order solver, only an order does.
+            (dimension, covariate_groups, Left(settings) | Both(settings, _))
+                if dimension > 1 || covariate_groups.is_some() =>
+            {
                 let order =
                     covariate_groups.unwrap_or_else(|| CovariateGroups::empty(x_parsed.dimension));
                 subagging::Fit::fit::<W>(
