@@ -1265,3 +1265,55 @@ fn preprocess_merges_event_into_censored_same_covariate() {
     );
     assert!((cdfs[1] - 1.0).abs() < 1e-6, "CDF(2) = 1, got {cdfs:?}");
 }
+
+/// Covariates that hold a small share of the total weight still have all their events
+/// folded in, as long as the weights keep to the contract of `fit()`.
+#[test]
+fn light_covariates_are_not_frozen() {
+    // Covariate 0 is ordered above covariate 1 at every threshold, so its values are its
+    // own Kaplan-Meier estimate.
+    let context = preprocess(
+        &[1.0, 1.0, 0.0, 0.0, 0.0],
+        &[0.0, 0.5, 1.0, 2.0, 3.0],
+        &[true, false, true, true, false],
+        &[5e5, 4.5e6, 1.0, 1.0, 1.0],
+    )
+    .unwrap();
+    let cdfs = fast::algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+    let first_covariate: Vec<f32> = cdfs.into_iter().step_by(2).collect();
+    assert!(
+        is_relative_eq_vec(&first_covariate, &[0.1, 1.0 / 3.0, 2.0 / 3.0]),
+        "{first_covariate:?}",
+    );
+
+    // Every sum of these weights is exact in f32.
+    for exponent in 17..=22 {
+        let heavy = 2f64.powi(exponent);
+        for light_x in [1.0, 3.0] {
+            let context = preprocess(
+                &[light_x, light_x, light_x, light_x, 2.0, 2.0, 2.0, 2.0],
+                &[1.0, 2.0, 3.0, 4.0, 0.5, 0.6, 5.0, 6.0],
+                &[true, true, true, false, true, false, true, false],
+                &[
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    heavy / 8.0,
+                    heavy / 8.0,
+                    heavy / 2.0,
+                    heavy / 4.0,
+                ],
+            )
+            .unwrap();
+            let expected = definition::algorithm::<Increasing, _, _>(&context);
+            let cdfs = fast::algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+            for (c, e) in cdfs.iter().zip(&expected) {
+                assert!(
+                    (c - e).abs() < 1e-6,
+                    "2^{exponent}, light covariate {light_x}: {cdfs:?} vs {expected:?}",
+                );
+            }
+        }
+    }
+}

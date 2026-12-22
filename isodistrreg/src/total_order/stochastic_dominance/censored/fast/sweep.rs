@@ -36,7 +36,6 @@ pub(super) struct SweepArgs<'a, X: crate::Float, Y: crate::Float> {
     pub(super) ultimate_start: usize,
     pub(super) ultimate_end: usize,
     pub(super) input: &'a CensoredContext<X, Y>,
-    pub(super) epsilon: f32,
     /// Prefix maxima of the completion markers over the ultimate range:
     /// `marker_buf[s - ultimate_start]` = max of `m[ultimate_start..=s]`.
     pub(super) marker_buf: &'a [u32],
@@ -108,7 +107,6 @@ fn sweep_rect_body<K: Kernel, X: crate::Float, Y: crate::Float>(args: SweepArgs<
         ultimate_start,
         ultimate_end,
         input,
-        epsilon,
         marker_buf,
         left_marker_buf,
     } = args;
@@ -135,7 +133,6 @@ fn sweep_rect_body<K: Kernel, X: crate::Float, Y: crate::Float>(args: SweepArgs<
         r: usize,
         s: usize,
         input: &CensoredContext<X, Y>,
-        epsilon: f32,
         marker_max: u32,
     ) {
         let idx = Estimates::compute_index((r, s), estimates.len());
@@ -159,8 +156,7 @@ fn sweep_rect_body<K: Kernel, X: crate::Float, Y: crate::Float>(args: SweepArgs<
             return;
         }
         let bounds = estimates.propagate_bounds_with_row::<K>(idx, r, s);
-        estimates
-            .update_value::<K, _, _>(data_index, idx, bounds, r, s, input, epsilon, marker_max);
+        estimates.update_value::<K, _, _>(data_index, idx, bounds, r, s, input, marker_max);
     }
 
     let mut tile_start = ultimate_start;
@@ -180,24 +176,8 @@ fn sweep_rect_body<K: Kernel, X: crate::Float, Y: crate::Float>(args: SweepArgs<
             let left1 = left_marker_buf[r1 - penultimate_start];
             for s in tile_start..tile_end {
                 let right = marker_buf[s - ultimate_start];
-                cell::<K, _, _>(
-                    estimates,
-                    data_index,
-                    r0,
-                    s,
-                    input,
-                    epsilon,
-                    left0.max(right),
-                );
-                cell::<K, _, _>(
-                    estimates,
-                    data_index,
-                    r1,
-                    s,
-                    input,
-                    epsilon,
-                    left1.max(right),
-                );
+                cell::<K, _, _>(estimates, data_index, r0, s, input, left0.max(right));
+                cell::<K, _, _>(estimates, data_index, r1, s, input, left1.max(right));
             }
             r_high -= 2;
         }
@@ -211,7 +191,6 @@ fn sweep_rect_body<K: Kernel, X: crate::Float, Y: crate::Float>(args: SweepArgs<
                     penultimate_start,
                     s,
                     input,
-                    epsilon,
                     left.max(right),
                 );
             }

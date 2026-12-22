@@ -7,8 +7,6 @@ use crate::total_order::stochastic_dominance::censored::propagate_bounds::{
     Avx2Kernel, Avx512Kernel,
 };
 use crate::total_order::stochastic_dominance::censored::propagate_bounds::{Kernel, ScalarKernel};
-#[cfg(debug_assertions)]
-use crate::total_order::stochastic_dominance::censored::structures::WALK_OBSERVED_BIT;
 use crate::total_order::stochastic_dominance::censored::structures::{
     Bounds, CompletionIndex, Estimates, Partition,
 };
@@ -16,7 +14,6 @@ use crate::total_order::stochastic_dominance::routines;
 use crate::total_order::structures;
 use crate::total_order::structures::CensoredContext;
 use crate::total_order::structures::WeightedPartition;
-use crate::total_order::weight_noise_floor;
 use std::cmp::Ordering;
 use std::iter::repeat_n;
 
@@ -38,8 +35,7 @@ use sweep::{SweepArgs, SweepDispatch};
 ///   response (`y < n_threshold`), so none survives past the final threshold;
 /// - every weight is positive (the kernels divide by observation and covariate weights)
 ///   and the cumulative covariate weights chain by ONE addition per covariate — the
-///   accumulation the `weight_noise_floor` bound and the branch-free `cum_w` differences
-///   reason about.
+///   accumulation the branch-free `cum_w` differences reason about.
 #[cfg(debug_assertions)]
 fn assert_preprocessing_contract<X: crate::Float, Y: crate::Float>(
     context: &CensoredContext<X, Y>,
@@ -512,16 +508,6 @@ fn generalized_pava<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
     // `values_row` mirror — no row scratch is needed.)
     let mut marker_buf: Vec<u32> = Vec::with_capacity(input.n_covariate());
     let mut left_marker_buf: Vec<u32> = Vec::with_capacity(input.n_covariate());
-    // Precompute the dynamic K-M safety threshold. In `update_value`, the K-M numerator
-    // divides `obs.weight` by `remaining_weight = total_weight − cold.weight`. Both
-    // `total_weight` and `cold.weight` are sums of f32 weights and pick up O(Σw · u_32)
-    // absolute round-off, so `remaining_weight` can be non-zero by O(Σw · u_32) even when
-    // every observation in the cell has already been applied. Without a guard the K-M
-    // step would then divide by a sub-noise-floor value and blow up — see
-    // `weight_noise_floor` for the bound's derivation. The total is taken from the
-    // cumulative covariate statistics — the same accumulation the guarded
-    // `total_weight` values are differences of.
-    let epsilon = weight_noise_floor(input.covariate_statistics.last().unwrap().cumulative_weight);
     // Each iteration treats exactly one threshold: its events form one contiguous run
     // (observations sort by response, events before censorings, covariate ascending;
     // thresholds are exactly the unique event responses, so every threshold owns such
@@ -553,7 +539,6 @@ fn generalized_pava<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
                     &mut estimates,
                     &mut partitions,
                     input,
-                    epsilon,
                     &mut tmp_partition_store,
                     &mut marker_buf,
                     &mut left_marker_buf,
@@ -677,7 +662,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
     estimates: &mut Estimates,
     partitions: &mut Vec<Partition>,
     input: &CensoredContext<X, Y>,
-    epsilon: f32,
     tmp_partition_store: &mut Vec<Partition>,
     marker_buf: &mut Vec<u32>,
     left_marker_buf: &mut Vec<u32>,
@@ -708,16 +692,14 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
     debug_assert!(lower <= first.x && first.x < upper);
     tmp_partition_store.extend(partitions.drain(partition_index + 1..));
     partitions[partition_index].index = first.x + 1;
-    estimates.update_partial_row_with_single_observation::<K, _, _>(
-        data_index, lower, &first, input, epsilon,
-    );
+    estimates
+        .update_partial_row_with_single_observation::<K, _, _>(data_index, lower, &first, input);
     pool::<_, _, D, K, _, _>(
         data_index,
         first.x,
         estimates,
         partitions,
         input,
-        epsilon,
         marker_buf,
         left_marker_buf,
     );
@@ -749,7 +731,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
                         estimates,
                         partitions,
                         input,
-                        epsilon,
                         marker_buf,
                         left_marker_buf,
                     );
@@ -774,7 +755,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
                     estimates,
                     partitions,
                     input,
-                    epsilon,
                     marker_buf,
                     left_marker_buf,
                 );
@@ -785,7 +765,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
                 x,
                 &observation,
                 input,
-                epsilon,
             );
         } else {
             // x lies in an untouched original block `[cursor, pending_end)`:
@@ -796,7 +775,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
                 cursor,
                 &observation,
                 input,
-                epsilon,
             );
         }
         pool::<_, _, D, K, _, _>(
@@ -805,7 +783,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
             estimates,
             partitions,
             input,
-            epsilon,
             marker_buf,
             left_marker_buf,
         );
@@ -824,7 +801,6 @@ fn update_threshold<D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::F
             estimates,
             partitions,
             input,
-            epsilon,
             marker_buf,
             left_marker_buf,
         );
@@ -846,7 +822,6 @@ fn pool<W, V, D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::Float>(
     estimates: &mut Estimates,
     partitions: &mut Vec<structures::Partition<W, V>>,
     input: &CensoredContext<X, Y>,
-    epsilon: f32,
     marker_buf: &mut Vec<u32>,
     left_marker_buf: &mut Vec<u32>,
 ) {
@@ -932,7 +907,6 @@ fn pool<W, V, D: Direction, K: SweepDispatch, X: crate::Float, Y: crate::Float>(
             ultimate_start,
             ultimate_end,
             input,
-            epsilon,
             marker_buf,
             left_marker_buf,
         });
@@ -952,7 +926,6 @@ impl Estimates {
         covariate_start_index: usize, // inclusive
         covariate_end_index: usize,   // inclusive
         input: &CensoredContext<X, Y>,
-        epsilon: f32,
         // Caller-maintained running max of `completion.marker` over the cell's covariate
         // range — both callers extend their interval one covariate at a time, which makes
         // the range-max O(1) without any index structure.
@@ -1029,29 +1002,19 @@ impl Estimates {
         // same run of tied uncensored observations (the walk consumes the whole run at once).
         debug_assert!(data_index + 1 >= cold.count as usize);
         let remaining_weight = total_weight - cold.weight;
-        if remaining_weight < epsilon {
+        // `marker_max >> 1` is the index of the cell's last observation. Comparing indices
+        // decides exactly whether everything has been consumed, which `remaining_weight`
+        // cannot: it is a difference of f32 sums, so it can be nonzero by round-off when
+        // nothing is left, and a cell that is light compared to the total weight can still
+        // hold observations when it is tiny. The second condition only keeps the walk from
+        // dividing by a weight that round-off has eaten up.
+        let last_observation = (marker_max >> 1) as usize;
+        if last_observation < cold.count as usize || remaining_weight <= 0.0 {
             // There is no more weight to process, so the raw Kaplan-Meier value is final — but
             // the bounds may have just been re-propagated from fresh neighbor values, so the
             // clip still has to be reapplied. Skipping it would leave a value clipped against
             // bounds that no longer exist.
             let result = cold.raw_value.max(lower_bound).min(upper_bound);
-            // The guard's soundness claim, checked literally: a remaining weight below
-            // the noise floor means no unconsumed observation can lie in the cell (real
-            // observation weights sit far above the floor — see `weight_noise_floor`),
-            // so the skipped walk range must contain no in-range item. A hit here means
-            // the guard fired on live data, silently freezing the cell's K-M value.
-            #[cfg(debug_assertions)]
-            {
-                let start = covariate_start_index as u32;
-                let span = (covariate_end_index - covariate_start_index) as u32;
-                let from = cold.count as usize;
-                debug_assert!(
-                    self.walk_x[from..data_index + 1]
-                        .iter()
-                        .all(|&x| (x & !WALK_OBSERVED_BIT).wrapping_sub(start) > span),
-                    "noise-floor guard skipped observations that would have folded",
-                );
-            }
             self.set_value(idx, row_idx, result);
             return;
         }
@@ -1111,8 +1074,8 @@ impl Estimates {
                 "SIMD walk diverged from the scalar reference",
             );
         }
-        // The noise-floor guard above keeps every K-M denominator the walk divides by
-        // away from zero; a non-finite product means it under-guarded.
+        // The guard above keeps the K-M denominators positive for weights that respect the
+        // contract of `fit()`; a non-finite product means that round-off ate one up.
         debug_assert!(raw_value.is_finite());
 
         // SAFETY: as above; re-borrowed because the walk's slice borrows ended the
@@ -1139,7 +1102,6 @@ impl Estimates {
         partition_start_index: usize,
         observation: &Observation<usize, usize, bool, f32>,
         input: &CensoredContext<X, Y>,
-        epsilon: f32,
     ) {
         // An empty range here would silently skip the arrival's whole row update — the
         // partition lookup must have produced the block containing the arrival.
@@ -1164,7 +1126,6 @@ impl Estimates {
                 r,
                 observation.x,
                 input,
-                epsilon,
                 marker_max,
             );
         }

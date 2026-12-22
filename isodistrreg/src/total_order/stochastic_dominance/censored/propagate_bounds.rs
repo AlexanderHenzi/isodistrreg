@@ -140,8 +140,8 @@ fn walk_scan_scalar(
         let weight = ws[i];
         if x_flagged & WALK_OBSERVED_BIT != 0 {
             // The at-risk weight must still be strictly positive at every event fold:
-            // `update_value`'s `weight_noise_floor` guard is what keeps walks away from
-            // drifted-to-zero denominators, and a violation here means it under-guarded
+            // `update_value` only walks when the cell holds an unconsumed observation, and
+            // a violation here means that round-off ate the weight of the ones that remain
             // (the product would blow up to inf/NaN). The factor itself may dip a few
             // ulps below 0 for a cell's last at-risk observation — that is expected
             // subtraction drift, not a bug, so only positivity is asserted.

@@ -37,10 +37,8 @@ pub struct Fit<X: Float, Y: Float> {
     pub quality_indicators: QualityIndicators,
 }
 
-/// Configuration for the total-order solver. Currently has no tunable knobs — the
-/// f32 noise-clamping tolerance used by the SD-censored fast path is computed per-fit
-/// from the total observation weight via [`weight_noise_floor`] (the hazard-rate
-/// kernels track group exhaustion combinatorially and need no tolerance).
+/// Configuration for the total-order solver. Currently has no tunable knobs — the kernels
+/// track group exhaustion combinatorially and need no tolerance.
 #[derive(Clone, Default)]
 pub struct Config;
 
@@ -486,7 +484,7 @@ pub fn allocate_and_sort<S, R, I: Into<Observation<f64, R, S>>>(
 #[derive(Copy, Clone)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct QualityIndicators {
-    /// Noise floor used by the post-preprocessing f32 kernels at fit time. Set by
+    /// Size of the round-off to expect in the f32 weight arithmetic of the kernels. Set by
     /// `weight_noise_floor(n_total)` during `Fit::fit`; for fits reconstructed via
     /// `from_cdfs` (where the original `n_total` is unknown) this is `f64::NAN`.
     pub epsilon: f64,
