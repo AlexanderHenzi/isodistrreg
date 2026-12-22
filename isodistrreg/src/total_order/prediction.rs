@@ -66,7 +66,8 @@ impl CovariateInterpolator for Interpolation<'_> {
                 // quantile test between adjacent covariates and breaks monotonicity of the
                 // quantile in x. This form has `right - left == 0` exactly when the
                 // endpoints agree, so it returns `left` for every share, and it is monotone
-                // in `share` for a fixed-sign delta.
+                // in `share` for a fixed-sign delta. The delta is rounded, so at a share of 1
+                // the blend could land beyond `right`; `between_or_snap` returns `right` itself.
                 left + share * (right - left)
             }
         }
@@ -172,12 +173,12 @@ pub fn search_covariate<X: Float>(target: X, slice: &[X]) -> CovariateCoordinate
 /// `hi - lo == 0` and producing ±∞ or NaN. The share is used downstream to blend f32 CDF
 /// endpoints, so f32 storage of the share itself is sufficient.
 ///
-/// Classification (happy path first):
-/// - `0 < share < 1`: blend → `Between { left, share }`.
-/// - `share >= 1` (incl. `+∞`): snap to `Exact(left + 1)`.
+/// Classification, with `ε = f32::EPSILON`:
+/// - `0 < share <= 1 - ε`: blend → `Between { left, share }`.
+/// - `share > 1 - ε` (incl. `+∞`): snap to `Exact(left + 1)`. A target that misses a covariate by
+///   the rounding error of its computation thus gets the CDF of that covariate, on both sides.
 /// - `share <= 0`, `NaN`, or `-∞`: snap to `Exact(left)`. NaN lands here because every
-///   comparison with NaN is `false`, so it fails both `share > 0` (no happy path) and
-///   `share >= 1` (no right snap), and falls through to the final arm.
+///   comparison with NaN is `false`, so it falls through to the final arm.
 ///
 /// Callers must ensure `left + 1 < slice.len()`.
 #[inline]
@@ -186,13 +187,12 @@ fn between_or_snap<X: Float>(target: X, slice: &[X], left: usize) -> CovariateCo
     let hi = slice[left + 1];
     let share_x = (target - lo) / (hi - lo);
 
-    if share_x > X::zero() && share_x < X::one() {
-        CovariateCoordinate::Between {
-            left,
-            share: share_x.to_f32().unwrap(),
-        }
-    } else if share_x >= X::one() {
+    let share = share_x.to_f32().unwrap();
+    // Beyond this share, the two roundings in the blend could carry it past the right endpoint
+    if share > 1.0 - f32::EPSILON {
         CovariateCoordinate::Exact(left + 1)
+    } else if share > 0.0 {
+        CovariateCoordinate::Between { left, share }
     } else {
         CovariateCoordinate::Exact(left)
     }
@@ -315,6 +315,40 @@ mod test {
                     previous[index],
                 );
                 previous[index] = value;
+            }
+        }
+    }
+
+    /// The blend never leaves the interval between its endpoints. `1.0 - 0.8` rounds to
+    /// just below `0.2`, so at a share (that rounds to) 1 the plain formula undershoots
+    /// the right endpoint.
+    #[test]
+    fn blend_stays_between_endpoints() {
+        for (left, right) in [([1.0], [0.2]), ([0.2], [1.0]), ([0.7], [0.1])] {
+            for share in [f32::MIN_POSITIVE, 0.5, 1.0 - f32::EPSILON] {
+                let value = Interpolation::Between {
+                    left_cdf: &left,
+                    right_cdf: &right,
+                    share,
+                }
+                .interpolate_index(0);
+                assert!(
+                    left[0].min(right[0]) <= value && value <= left[0].max(right[0]),
+                    "share {share}: {value} is outside [{left:?}, {right:?}]",
+                );
+            }
+        }
+    }
+
+    /// A target that misses a covariate by a rounding error gets the CDF of that covariate, not
+    /// one with a trace of its neighbour.
+    #[test]
+    fn rounding_error_next_to_covariate() {
+        let cdfs = [1.0, 1.0, 1.0, 0.0, 0.2, 1.0, 0.0, 0.1, 0.7];
+        for target in [2.0_f64.next_down(), 2.0, 2.0_f64.next_up()] {
+            let interpolation = Interpolation::new(target, &[1.0, 2.0, 3.0], (&cdfs, 3));
+            for (index, &expected) in cdfs[3..6].iter().enumerate() {
+                assert_eq!(interpolation.interpolate_index(index), expected, "{target}");
             }
         }
     }
