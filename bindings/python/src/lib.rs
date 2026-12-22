@@ -823,13 +823,18 @@ impl IDR {
         progress: bool,
     ) -> PyResult<Self> {
         let (y, y_observed) = split_censored_outcome(&y, y_observed)?;
+        // Before the indicator, so that errors about a structured y name y.
+        let y = to_ndarray(&y)?;
+        ensure_1d("y", &y)?;
         let y_observed = y_observed
             .as_ref()
             .map(extract_event_indicator)
             .transpose()?;
-        let y = to_ndarray(&y)?;
         let X = to_ndarray(&X)?;
         let sample_weight = sample_weight.as_ref().map(to_ndarray).transpose()?;
+        if let Some(sample_weight) = &sample_weight {
+            ensure_1d("sample_weight", sample_weight)?;
+        }
 
         // Pick the storage precision from the user's input dtypes. Each (X, Y) combo lands
         // in its own FitImpl variant — no internal f64-widening. Weights carry a separate
@@ -1307,6 +1312,7 @@ impl IDR {
     ) -> PyResult<Self> {
         let X = to_ndarray(&X)?;
         let y = to_ndarray(&y)?;
+        ensure_1d("y", &y)?;
         // Pick the storage precision from the user's input dtypes (same convention as `fit`).
         let covariate_dtype = detect_input_dtype(&X);
         let threshold_dtype = detect_input_dtype(&y);
@@ -2246,6 +2252,20 @@ fn to_ndarray<'py>(ob: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyUntypedArray
     Ok(array)
 }
 
+/// Reject an argument that is not 1-D, by its name.
+///
+/// [`AlignedArray`] rejects it too, but knows no name. pyo3 adds one to the errors of the
+/// arguments it extracts itself, so this is for those extracted in a function's body.
+fn ensure_1d(name: &str, array: &Bound<'_, PyUntypedArray>) -> PyResult<()> {
+    if array.ndim() != 1 {
+        return Err(PyValueError::new_err(format!(
+            "{name} should be 1-dimensional, got an array with {} dimensions",
+            array.ndim(),
+        )));
+    }
+    Ok(())
+}
+
 /// A NumPy array argument in the one memory layout the extension works with.
 ///
 /// Extracts array-likes through [`to_ndarray`], casts them to `T` as NumPy does, and then
@@ -2467,6 +2487,7 @@ fn extract_event_indicator<'py>(
     y_observed: &Bound<'py, PyAny>,
 ) -> PyResult<AlignedArray1<'py, bool>> {
     let array = to_ndarray(y_observed)?;
+    ensure_1d("y_observed", &array)?;
     match array.dtype().kind() {
         // Any nonzero byte is True to NumPy, and `.view(bool)` or `np.frombuffer` can put
         // one other than 1 in the buffer. A Rust `bool` must be 0 or 1, so compare the
@@ -2627,12 +2648,7 @@ fn kaplan_meier<'py>(
     // Normalize the input into a numpy array without coercing its dtype, so
     // the returned event-time array can match the dtype of `y`.
     let y_array = to_ndarray(&y)?;
-    if y_array.ndim() != 1 {
-        return Err(PyValueError::new_err(format!(
-            "y should be 1-dimensional, got an array with {} dimensions",
-            y_array.ndim(),
-        )));
-    }
+    ensure_1d("y", &y_array)?;
     let (y_dtype, n) = (y_array.dtype(), y_array.len());
     if y_dtype.is_equiv_to(&dtype::<f64>(py)) || y_dtype.is_equiv_to(&dtype::<f32>(py)) {
         // NaN is not a meaningful event time; the sort below would silently
@@ -2764,6 +2780,8 @@ fn fit_park<'py>(
             "y_observed is required unless y is a structured array carrying the event indicator",
         ));
     };
+    let y = to_ndarray(&y)?;
+    ensure_1d("y", &y)?;
     let y: AlignedArray1<'py, f64> = y.extract()?;
     let y_observed = extract_event_indicator(&y_observed)?;
 

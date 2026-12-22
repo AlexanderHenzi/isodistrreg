@@ -4,6 +4,8 @@ Each case used to raise a Rust panic (pyo3_runtime.PanicException) or silently
 return wrong results; they must all be clean ValueErrors / correct values now.
 """
 
+import re
+
 import numpy as np
 import pytest
 
@@ -331,6 +333,27 @@ class TestOneDimensionalArguments:
         pd = pytest.importorskip("pandas")
         with pytest.raises(ValueError, match="dimension"):
             call(pd.DataFrame(np.ones((3, 3))))
+
+    @pytest.mark.parametrize(
+        "values, ndim",
+        [(np.ones((3, 1)), 2), (np.float64(1.0), 0)],
+        ids=["column-vector", "scalar"],
+    )
+    def test_error_names_the_argument(self, argument, call, values, ndim):
+        with pytest.raises(ValueError) as error:
+            call(values)
+        # pyo3 names the arguments it extracts itself in a note.
+        text = " ".join([str(error.value), *getattr(error.value, "__notes__", [])])
+        assert re.search(rf"\b{argument.split()[-1]}\b", text)
+        assert "1-dimensional" in text
+        assert f"with {ndim} dimensions" in text
+
+
+def test_error_for_structured_y_names_y():
+    y = np.ones((3, 1), dtype=[("time", "f8"), ("event", "?")])
+    for call in (lambda: IDR(y, [1.0, 2.0, 3.0]), lambda: kaplan_meier(y)):
+        with pytest.raises(ValueError, match="^y should be 1-dimensional"):
+            call()
 
 
 @pytest.mark.parametrize("call", ARRAY_ARGUMENTS.values(), ids=ARRAY_ARGUMENTS)
