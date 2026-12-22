@@ -289,7 +289,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                     thresholds: Vec::with_capacity(0),
                     quality_indicators: QualityIndicators {
                         precision: 0.0,
-                        convergence_fraction: 0.0,
+                        convergence_fraction: 1.0,
                     },
                 };
             }
@@ -375,7 +375,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                             thresholds: Vec::with_capacity(0),
                             quality_indicators: QualityIndicators {
                                 precision: 0.0,
-                                convergence_fraction: 0.0,
+                                convergence_fraction: 1.0,
                             },
                         };
                         Ok(empty)
@@ -928,7 +928,8 @@ pub struct QualityIndicators {
     /// that the output composition absorbed while making the emitted CDFs exactly
     /// monotone in both. Solver round-off, so typically at the solve tolerance or below.
     pub precision: f64,
-    /// Fraction of threshold solves that converged within the iteration budget.
+    /// Fraction of threshold solves that converged within the iteration budget. Fits that need no
+    /// iterations, such as those on censored responses, have nothing to converge and report 1.
     pub convergence_fraction: f64,
 }
 
@@ -995,6 +996,32 @@ mod test {
         assert!(fit.thresholds().is_empty());
         assert!(fit.cdfs.is_empty());
         assert_eq!(fit.cdf_at(&COVARIATES[..2], 1.5), 0.0);
+    }
+
+    /// The censored solver is direct and an empty fit solves nothing, so nothing can fail to
+    /// converge.
+    #[test]
+    fn test_fits_without_iterations_report_full_convergence() {
+        let censored = fit(&COVARIATES, &RESPONSES, Some(&[true, true, false, true]));
+        assert_eq!(censored.quality_indicators.convergence_fraction, 1.0);
+
+        let all_censored = fit(&COVARIATES, &RESPONSES, Some(&[false; 4]));
+        assert_eq!(all_censored.quality_indicators.convergence_fraction, 1.0);
+
+        let zero_weights = Fit::<f64, f64>::fit(
+            &COVARIATES,
+            &RESPONSES,
+            None,
+            Some(&[0.0; 4]),
+            CovariateGroups::empty(2),
+            StochasticOrder::StochasticDominance,
+            false,
+            Config::default(),
+            &NoProgress,
+        )
+        .unwrap();
+        assert!(zero_weights.thresholds().is_empty());
+        assert_eq!(zero_weights.quality_indicators.convergence_fraction, 1.0);
     }
 
     /// The groups and ungrouped lists must cover exactly `dimension` columns, and no

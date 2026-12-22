@@ -27,7 +27,7 @@ pub fn algorithm<D: Direction, X: PartialOrd, Y: Default + Sync + Send + TotalCm
             ordering_info: OrderingInfo::empty(),
             quality_indicators: QualityIndicators {
                 precision: 0.0,
-                convergence_fraction: 0.0,
+                convergence_fraction: 1.0,
             },
         };
     }
@@ -151,7 +151,7 @@ fn algorithm_inner<
         ordering_info: OrderingInfo::from_edges(constraint_edges, context.n_covariate()),
         quality_indicators: QualityIndicators {
             precision: 0.0,
-            convergence_fraction: 0.0,
+            convergence_fraction: 1.0,
         },
     }
 }
