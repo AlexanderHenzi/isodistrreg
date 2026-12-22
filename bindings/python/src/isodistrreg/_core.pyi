@@ -188,9 +188,9 @@ class IDR:
         fresh ``IDR(...)`` fit would store (so there is no precision loss relative to a
         normal fit), but precision is lost relative to the caller's f64 input. Prefer
         ``np.float32`` to make the storage precision explicit at the call site.
-    X: 1D or 2D array-like of unique covariates in strictly increasing lexicographic order.
+    X: 1D or 2D array-like of unique, finite covariates in strictly increasing lexicographic order.
         The storage dtype tracks the input dtype (``np.float32`` or ``np.float64``).
-    y: 1D array-like of unique thresholds in strictly increasing order. The storage dtype
+    y: 1D array-like of unique, finite thresholds in strictly increasing order. The storage dtype
         tracks the input dtype (``np.float32`` or ``np.float64``).
     global_cdf: Optional 1D array-like used for incomparable covariates in the
         multivariate case. Same dtype convention as ``cdfs``: ``np.float32`` is preferred,

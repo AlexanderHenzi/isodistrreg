@@ -413,6 +413,14 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
     }
 
     let thresholds_vec: Vec<Y> = thresholds_array.iter().copied().collect();
+    // The order checks below compare neighbours, so they can miss a NaN, on which the
+    // prediction routines panic. A fit rejects infinite values as well.
+    if !covariates.slice.iter().all(|v| v.is_finite()) {
+        return Err(PyValueError::new_err("Covariates must be finite"));
+    }
+    if !thresholds_vec.iter().all(|v| v.is_finite()) {
+        return Err(PyValueError::new_err("Thresholds must be finite"));
+    }
     if !thresholds_vec.windows(2).all(|w| w[0] < w[1]) {
         return Err(PyValueError::new_err(
             "Thresholds must be sorted in strictly increasing order",
@@ -1298,9 +1306,9 @@ impl IDR {
     /// Raises
     /// ------
     /// ValueError
-    ///     If dimensions are inconsistent, thresholds are not strictly
-    ///     increasing, or covariates are not in strictly increasing
-    ///     lexicographic order.
+    ///     If dimensions are inconsistent, thresholds or covariates are not
+    ///     finite, thresholds are not strictly increasing, or covariates are
+    ///     not in strictly increasing lexicographic order.
     #[classmethod]
     #[pyo3(signature = (cdfs, X, y, global_cdf=None))]
     fn from_cdfs(

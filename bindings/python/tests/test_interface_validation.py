@@ -101,6 +101,20 @@ class TestFromCdfsValidation:
         with pytest.raises(ValueError, match="non-decreasing"):
             IDR.from_cdfs(np.array([[0.9, 0.1]], dtype=np.float32), [1.0], [1.0, 2.0])
 
+    @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize("dtype", [np.float32, np.float64])
+    def test_non_finite_covariates_and_thresholds_rejected(self, bad, dtype):
+        # A single value has no neighbour to be compared with, and the lexicographic
+        # order of rows is decided before their last column.
+        bad = dtype(bad)
+        with pytest.raises(ValueError, match="Covariates must be finite"):
+            IDR.from_cdfs([[0.5, 1.0]], np.array([bad]), [1.0, 2.0])
+        with pytest.raises(ValueError, match="Covariates must be finite"):
+            X = np.array([[1.0, bad], [2.0, 1.0]], dtype)
+            IDR.from_cdfs([[0.5, 1.0], [0.2, 1.0]], X, [1.0, 2.0])
+        with pytest.raises(ValueError, match="Thresholds must be finite"):
+            IDR.from_cdfs([[1.0]], [1.0], np.array([bad]))
+
     def test_valid_round_trip(self):
         fit = IDR.from_cdfs(np.array([[0.5, 1.0]], dtype=np.float32), [1.0], [1.0, 2.0])
         np.testing.assert_array_equal(fit.quantile([1.0], [0.5]), [1.0])
