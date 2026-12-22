@@ -410,6 +410,36 @@ fn cdf_at_of<X: Float, Y: Float>(
     }
 }
 
+/// Convert covariates and their CDFs to what the partial-order model stores: covariates that
+/// compare componentwise, whatever their groups' orders are, sorted and without duplicates.
+fn unify_covariates<X: Float>(
+    covariates: &[X],
+    cdfs: &[f32],
+    n_thresholds: usize,
+    covariate_groups: &CovariateGroups,
+) -> PyResult<(Vec<X>, Vec<f32>)> {
+    // As a fit does it. The observations come back sorted by their response, for which their
+    // row number stands in, so `x_indices` tells where each row went.
+    let n = covariates.len() / covariate_groups.dimension;
+    let rows: Vec<f64> = (0..n).map(|row| row as f64).collect();
+    let context = preprocess_uncensored(covariates, &rows, &vec![1.0; n], covariate_groups);
+
+    let mut unified_cdfs = vec![0.0; context.n_covariate() * n_thresholds];
+    let mut filled = vec![false; context.n_covariate()];
+    for (row, &index) in context.x_indices.iter().enumerate() {
+        let cdf = &cdfs[row * n_thresholds..][..n_thresholds];
+        let unified = &mut unified_cdfs[index * n_thresholds..][..n_thresholds];
+        if !mem::replace(&mut filled[index], true) {
+            unified.copy_from_slice(cdf);
+        } else if unified != cdf {
+            return Err(PyValueError::new_err(
+                "covariates that are equivalent under X_order must have the same CDF",
+            ));
+        }
+    }
+    Ok((context.x, unified_cdfs))
+}
+
 /// Generic body of `from_cdfs`. One shape, four monomorphizations dispatched by
 /// `IDR::from_cdfs` based on the user's detected covariate/threshold dtype combo.
 fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
@@ -417,6 +447,8 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
     x: Bound<'_, PyUntypedArray>,
     y: Bound<'_, PyUntypedArray>,
     global_cdf: Option<AlignedArray1<f32>>,
+    decreasing: bool,
+    x_order: Option<Vec<(String, Vec<usize>)>>,
 ) -> PyResult<Fit<X, Y>> {
     let x: AlignedArrayDyn<X> = x.extract()?;
     let y: AlignedArray1<Y> = y.extract()?;
@@ -484,14 +516,15 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
     }
 
     let cdfs_flat: Vec<f32> = cdfs_array.iter().copied().collect();
+    let covariate_order = parse_covariate_order(x_order, covariates.dimension)?;
     let covariates_owned = covariates.slice.into_owned();
 
-    match covariates.dimension {
-        0 => unreachable!(),
-        1 => {
+    match (covariates.dimension, covariate_order) {
+        (0, _) => unreachable!(),
+        (1, None) => {
             let subagging_covariates = covariates_owned.clone();
             let inner_fit = total_order::Fit {
-                increasing: true,
+                increasing: !decreasing,
                 cdfs: cdfs_flat,
                 covariates: covariates_owned,
                 thresholds: thresholds_vec.clone(),
@@ -513,21 +546,14 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
                 squeeze: covariates.squeeze,
             })
         }
-        _ => {
-            let covariate_groups = CovariateGroups::empty(covariates.dimension);
-            let (ordering_info, edges_covariates) = if covariates.n > 0 {
-                let edges = derive_transitive_reduction(
-                    &covariates_owned,
-                    covariates.n,
-                    covariates.dimension,
-                );
-                (
-                    OrderingInfo::from_edges(edges, covariates.n),
-                    covariates_owned.clone(),
-                )
-            } else {
-                (OrderingInfo::empty(), Vec::new())
-            };
+        (dimension, covariate_order) => {
+            let covariate_groups =
+                covariate_order.unwrap_or_else(|| CovariateGroups::empty(dimension));
+            let (unified_covariates, unified_cdfs) =
+                unify_covariates(&covariates_owned, &cdfs_flat, n_thresh, &covariate_groups)?;
+            let n_unified = unified_covariates.len() / dimension;
+            let edges = derive_transitive_reduction(&unified_covariates, n_unified, dimension);
+            let ordering_info = OrderingInfo::from_edges(edges, n_unified);
 
             let global_cdf_vec: Vec<f32> = if let Some(gcdf) = global_cdf {
                 let gcdf_array = gcdf.as_array();
@@ -547,7 +573,7 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
                     prev = v;
                 }
                 gcdf_array.iter().copied().collect()
-            } else if covariates.n > 0 {
+            } else {
                 // Unweighted average of per-covariate CDFs; accumulate in f64, downcast.
                 let mut avg = vec![0.0f64; n_thresh];
                 for i in 0..covariates.n {
@@ -557,16 +583,14 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
                 }
                 let denom = covariates.n as f64;
                 avg.into_iter().map(|v| (v / denom) as f32).collect()
-            } else {
-                Vec::new()
             };
 
             let inner_fit = partial_order::Fit {
-                increasing: true,
-                cdfs: cdfs_flat,
+                increasing: !decreasing,
+                cdfs: unified_cdfs,
                 global_cdf: global_cdf_vec,
                 covariate_groups: covariate_groups.clone(),
-                covariates: covariates_owned,
+                covariates: unified_covariates,
                 ordering_info,
                 thresholds: thresholds_vec.clone(),
                 quality_indicators: QualityIndicators {
@@ -576,7 +600,7 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
             };
             let subagging_fit = subagging::Fit::from_parts(
                 inner_fit,
-                edges_covariates,
+                covariates_owned,
                 thresholds_vec,
                 covariate_groups,
             );
@@ -758,13 +782,7 @@ fn fit_typed<X: Float + Element, Y: Float + Element, W: Float + Element>(
         .as_ref()
         .map(|array| row_major(array.as_array()));
 
-    let covariate_order = x_order
-        .map(|orders| {
-            CovariateGroups::parse(orders, x_parsed.dimension).map_err(|e| {
-                PyValueError::new_err(format!("covariate groups couldn't be parsed: {e}"))
-            })
-        })
-        .transpose()?;
+    let covariate_order = parse_covariate_order(x_order, x_parsed.dimension)?;
 
     let progress: &dyn ProgressTracker = match progress_bar {
         Some(pb) => pb,
@@ -1340,6 +1358,14 @@ impl IDR {
     ///     approximated by the unweighted average of the per-covariate CDFs.
     ///     Same dtype convention as ``cdfs``: interpreted as ``np.float32``,
     ///     and ``np.float64`` input is silently narrowed.
+    /// decreasing : bool, optional
+    ///     Whether the CDFs belong to a decreasing model, as for ``IDR``.
+    ///     Default is False. Predictions between multivariate covariates
+    ///     depend on it, and the CDFs are not checked against it.
+    /// X_order : list of (str, list of int), optional
+    ///     The partial order on the covariate space that the CDFs belong to,
+    ///     as for ``IDR``. By default, multivariate covariates are compared
+    ///     componentwise and univariate covariates have a total order.
     ///
     /// Returns
     /// -------
@@ -1350,16 +1376,19 @@ impl IDR {
     /// ------
     /// ValueError
     ///     If dimensions are inconsistent, thresholds or covariates are not
-    ///     finite, thresholds are not strictly increasing, or covariates are
-    ///     not in strictly increasing lexicographic order.
+    ///     finite, thresholds are not strictly increasing, covariates are not
+    ///     in strictly increasing lexicographic order, or covariates that are
+    ///     equivalent under ``X_order`` have different CDFs.
     #[classmethod]
-    #[pyo3(signature = (cdfs, X, y, global_cdf=None))]
+    #[pyo3(signature = (cdfs, X, y, global_cdf=None, decreasing=false, X_order=None))]
     fn from_cdfs(
         _cls: &Bound<'_, PyType>,
         cdfs: AlignedArray2<f32>,
         X: Bound<'_, PyAny>,
         y: Bound<'_, PyAny>,
         global_cdf: Option<AlignedArray1<f32>>,
+        decreasing: bool,
+        X_order: Option<Vec<(String, Vec<usize>)>>,
     ) -> PyResult<Self> {
         let X = to_ndarray(&X)?;
         let y = to_ndarray(&y)?;
@@ -1369,16 +1398,20 @@ impl IDR {
         let threshold_dtype = detect_input_dtype(&y);
         let inner = match (covariate_dtype, threshold_dtype) {
             (InputDtype::F32, InputDtype::F32) => {
-                from_cdfs_typed::<f32, f32>(cdfs, X, y, global_cdf).map(FitImpl::F32F32)
+                from_cdfs_typed::<f32, f32>(cdfs, X, y, global_cdf, decreasing, X_order)
+                    .map(FitImpl::F32F32)
             }
             (InputDtype::F32, InputDtype::F64) => {
-                from_cdfs_typed::<f32, f64>(cdfs, X, y, global_cdf).map(FitImpl::F32F64)
+                from_cdfs_typed::<f32, f64>(cdfs, X, y, global_cdf, decreasing, X_order)
+                    .map(FitImpl::F32F64)
             }
             (InputDtype::F64, InputDtype::F32) => {
-                from_cdfs_typed::<f64, f32>(cdfs, X, y, global_cdf).map(FitImpl::F64F32)
+                from_cdfs_typed::<f64, f32>(cdfs, X, y, global_cdf, decreasing, X_order)
+                    .map(FitImpl::F64F32)
             }
             (InputDtype::F64, InputDtype::F64) => {
-                from_cdfs_typed::<f64, f64>(cdfs, X, y, global_cdf).map(FitImpl::F64F64)
+                from_cdfs_typed::<f64, f64>(cdfs, X, y, global_cdf, decreasing, X_order)
+                    .map(FitImpl::F64F64)
             }
         }?;
         Ok(IDR { inner })
@@ -1531,6 +1564,19 @@ fn parse_covariates<'a, F: Float + Element>(
             shape.len(),
         ))),
     }
+}
+
+fn parse_covariate_order(
+    x_order: Option<Vec<(String, Vec<usize>)>>,
+    dimension: usize,
+) -> PyResult<Option<CovariateGroups>> {
+    x_order
+        .map(|orders| {
+            CovariateGroups::parse(orders, dimension).map_err(|e| {
+                PyValueError::new_err(format!("covariate groups couldn't be parsed: {e}"))
+            })
+        })
+        .transpose()
 }
 
 /// Represents a 2d array.

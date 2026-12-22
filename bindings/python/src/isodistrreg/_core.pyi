@@ -177,6 +177,8 @@ class IDR:
         X: npt.ArrayLike,
         y: npt.ArrayLike,
         global_cdf: npt.ArrayLike | None = ...,
+        decreasing: bool = False,
+        X_order: Sequence[tuple[str, Sequence[int]]] | None = ...,
     ) -> "IDR": ...
 
     """
@@ -196,6 +198,11 @@ class IDR:
     global_cdf: Optional 1D array-like used for incomparable covariates in the
         multivariate case. Same dtype convention as ``cdfs``: ``np.float32`` is preferred,
         ``np.float64`` is silently narrowed.
+    decreasing: Whether the CDFs belong to a decreasing model, as for ``IDR(...)``. Predictions between
+        multivariate covariates depend on it, and the CDFs are not checked against it.
+    X_order: The partial order on the covariate space that the CDFs belong to, as for ``IDR(...)``. By default,
+        multivariate covariates are compared componentwise and univariate covariates have a total order.
+        Covariates that are equivalent under it must have the same CDF.
     Returns: A fitted IDR model.
     """
 

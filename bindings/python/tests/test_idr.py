@@ -242,6 +242,75 @@ def test_from_cdfs_silently_narrows_f64_cdfs_to_f32():
     np.testing.assert_array_equal(cdf_from_f64, cdfs_f32)
 
 
+def test_from_cdfs_decreasing_round_trip():
+    rng = np.random.default_rng(3)
+    X = rng.integers(0, 8, size=(40, 2)).astype(float)
+    fit = IDR(rng.normal(size=40) - X.sum(axis=1), X, decreasing=True)
+    rebuilt = IDR.from_cdfs(fit.cdf(fit.X), fit.X, fit.thresholds, decreasing=True)
+    assert "direction='decreasing'" in repr(rebuilt)
+
+    # The rebuilt model only approximates the CDF at points incomparable to all others.
+    points = rng.uniform(0, 8, size=(200, 2))
+    below = (points[:, None] <= fit.X).all(axis=2).any(axis=1)
+    above = (points[:, None] >= fit.X).all(axis=2).any(axis=1)
+    for query in (fit.X, points[below | above]):
+        np.testing.assert_array_equal(rebuilt.cdf(query), fit.cdf(query))
+        np.testing.assert_array_equal(rebuilt.predict(query), fit.predict(query))
+
+
+def test_from_cdfs_direction_of_univariate_model():
+    fit = IDR([3.0, 1.0, 2.0], [1.0, 2.0, 3.0], decreasing=True)
+    cdfs = fit.cdf(fit.X)
+    rebuilt = IDR.from_cdfs(cdfs, fit.X, fit.thresholds, decreasing=True)
+    assert repr(rebuilt) == repr(fit)
+    np.testing.assert_array_equal(rebuilt.cdf([0.0, 1.5]), fit.cdf([0.0, 1.5]))
+    assert "increasing" in repr(IDR.from_cdfs(cdfs, fit.X, fit.thresholds))
+
+
+@pytest.mark.parametrize("decreasing", [False, True])
+@pytest.mark.parametrize(
+    "X_order", [[("sd", [0, 1])], [("icx", [0, 1])], [("sd", [1, 2])], [("comp", [2])]]
+)
+def test_from_cdfs_X_order_round_trip(X_order, decreasing):
+    # Integers, so that some rows are permutations of others: these are equivalent
+    # under "sd" and "icx".
+    rng = np.random.default_rng(5)
+    X = rng.integers(0, 4, size=(40, 3)).astype(float)
+    y = rng.normal(size=40) + X.sum(axis=1)
+    fit = IDR(y, X, X_order=X_order, decreasing=decreasing)
+    rebuilt = IDR.from_cdfs(
+        fit.cdf(fit.X), fit.X, fit.thresholds, decreasing=decreasing, X_order=X_order
+    )
+    np.testing.assert_array_equal(rebuilt.X, fit.X)
+    # All comparable to some row of X.
+    for query in (fit.X, fit.X[:, ::-1], 1.1 * fit.X, fit.X[:, [1, 0, 2]] - 0.5):
+        np.testing.assert_array_equal(rebuilt.cdf(query), fit.cdf(query))
+
+
+def test_from_cdfs_X_order_on_univariate_covariates():
+    # As in `IDR(...)`, an order selects the partial-order model, which does not
+    # interpolate linearly between the covariates.
+    x, y = np.array([1.0, 2.0, 4.0]), np.array([1.0, 3.0, 2.0])
+    X_order = [("comp", [0])]
+    fit = IDR(y, x, X_order=X_order)
+    rebuilt = IDR.from_cdfs(fit.cdf(fit.X), fit.X, fit.thresholds, X_order=X_order)
+    assert repr(rebuilt) == repr(fit)
+    np.testing.assert_array_equal(rebuilt.cdf([[1.2], [3.0]]), fit.cdf([[1.2], [3.0]]))
+
+
+def test_from_cdfs_rejects_different_cdfs_for_equivalent_covariates():
+    X = [[1.0, 3.0], [3.0, 1.0]]
+    cdfs = [[0.5, 1.0], [0.25, 1.0]]
+    IDR.from_cdfs(cdfs, X, [1.0, 2.0])
+    with pytest.raises(ValueError, match="equivalent"):
+        IDR.from_cdfs(cdfs, X, [1.0, 2.0], X_order=[("sd", [0, 1])])
+
+
+def test_from_cdfs_rejects_invalid_X_order():
+    with pytest.raises(ValueError, match="covariate groups couldn't be parsed"):
+        IDR.from_cdfs([[1.0]], [[1.0, 2.0]], [1.0], X_order=[("sd", [0, 2])])
+
+
 # Tests for the typed-FitImpl rewrite: storage now matches the user's input dtype
 # directly (no internal f64 widening), so f32 inputs stay in f32 storage. Each of the
 # four (X, Y) dtype combos is exercised end-to-end.
