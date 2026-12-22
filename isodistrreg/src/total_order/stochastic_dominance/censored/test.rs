@@ -1317,3 +1317,22 @@ fn light_covariates_are_not_frozen() {
         }
     }
 }
+
+/// A covariate without any event so far has a CDF of exactly 0, however light it is: the
+/// mass consumed by the uncensored prefix is summed per covariate and not recovered from
+/// differences of rounded partial sums.
+#[test]
+fn covariate_without_events_keeps_zero_mass() {
+    for light in [1.0, 1e-3, 1e-6, 3e-7] {
+        let context = preprocess(
+            &[0.0, 1.0, 2.0, 3.0, 0.0, 0.0],
+            &[3.0, 2.0, 2.0, 10.0, 4.0, 5.0],
+            &[true, true, true, true, false, true],
+            &[0.7, 0.9, 0.3, light, 0.3, 0.3],
+        )
+        .unwrap();
+        let cdfs = fast::algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+        let last_covariate: Vec<f32> = cdfs.into_iter().skip(3).step_by(4).collect();
+        assert_eq!(last_covariate, [0.0, 0.0, 0.0, 1.0], "weight {light}");
+    }
+}

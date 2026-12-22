@@ -2,7 +2,6 @@ use crate::structures::{MAX_OBSERVATIONS, Observation};
 use crate::total_order;
 use crate::total_order::stochastic_dominance::censored::propagate_bounds::COLLAPSE_CHECK_MIN_LEN;
 use crate::total_order::structures::CovariateStatistic;
-use bitree::BITree;
 
 pub type Partition = total_order::structures::Partition<(), ()>;
 
@@ -316,16 +315,14 @@ impl Estimates {
 
 impl Estimates {
     /// Bridge from the uncensored-prefix `accelerated_pava` into the generalized-PAVA hot loop.
-    /// Both phases run in f32; this just unpacks the BITree's prefix sums into a plain Vec.
+    /// Both phases run in f32.
     pub fn from_partial_uncensored_solution(
-        consumed_weight: BITree<f32>,
         covariate_statistics: &[CovariateStatistic],
         start_count: usize,
         completion: CompletionIndex,
         observations: &[Observation<usize, usize, bool, f32>],
     ) -> Self {
-        let len = consumed_weight.len();
-        debug_assert_eq!(covariate_statistics.len(), len);
+        let len = covariate_statistics.len();
         // The completion queries below test against `start_count - 1`, and the pinning
         // argument requires the consumed prefix to be all-observed: `accelerated_pava`
         // stops at the first censored observation, so whenever an interval's last
@@ -344,11 +341,17 @@ impl Estimates {
             covariate_statistics,
         );
 
-        let consumed_weight_plain: Vec<f32> = Vec::from(consumed_weight);
+        // Summed per covariate, because the PAVA's Fenwick tree only yields it as a difference
+        // of rounded partial sums: that is not exactly 0 for a covariate of which nothing has
+        // been consumed, and a large share of its weight if the covariate is light.
+        let mut consumed_weight = vec![0.0; len];
+        for observation in &observations[..start_count] {
+            consumed_weight[observation.x] += observation.weight;
+        }
 
         let mut index = 0;
         for s in 0..len {
-            let weight_consumed = consumed_weight_plain[s];
+            let weight_consumed = consumed_weight[s];
 
             // Filling in the rest of the triangle. The loop runs r descending so the
             // completion queries can fold `marker(r)` into a running range-max over
@@ -400,8 +403,8 @@ impl Estimates {
             index += s;
 
             // Diagonal item last; pinned to exactly 0 when complete, like the
-            // off-diagonal cells above (`weight_consumed` is a BIT-reconstructed f32 sum
-            // and need not equal the covariate's total weight bitwise).
+            // off-diagonal cells above (`weight_consumed` is an f32 sum and need not equal
+            // the covariate's total weight bitwise).
             let diag_raw = if CompletionIndex::completes_marker(
                 estimates.completion.marker(s),
                 start_count - 1,

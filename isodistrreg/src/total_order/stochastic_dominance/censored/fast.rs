@@ -219,7 +219,6 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         // Initialize for the general algorithm
         let start_threshold = context.observations[data_index].y;
         let estimates = Estimates::from_partial_uncensored_solution(
-            consumed_weight.weight,
             context.covariate_statistics.as_slice(),
             data_index,
             completion,
