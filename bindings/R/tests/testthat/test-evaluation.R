@@ -103,3 +103,15 @@ test_that("crps of integer forecasts does not overflow", {
   expect_silent(score <- crps(predictions, -2000000000L))
   expect_equal(score, 4e9)
 })
+
+test_that("pit.data.frame returns NA for missing observations", {
+  predictions <- data.frame(a = c(1, 5, 5), b = c(2, 6, 6))
+  y <- c(NA, 5, 7)
+  expect_equal(pit(predictions, y, randomize = FALSE), c(NA, 0.5, 1))
+
+  randomized <- pit(predictions, y, seed = 1)
+  expect_equal(randomized[c(1, 3)], c(NA, 1))
+  expect_true(randomized[2] > 0 && randomized[2] < 0.5)
+  # No observation at a jump of its predictive CDF.
+  expect_equal(pit(predictions, c(NA, 7, 0)), c(NA, 1, 0))
+})

@@ -670,14 +670,11 @@ pit.data.frame <- function(predictions,
     if (!is.null(seed)) {
       set.seed(seed)
     }
-    sel <- lowerPitVals < pitVals
-    if (any(sel)) {
-      pitVals[sel] <- stats::runif(
-        sum(sel),
-        min = lowerPitVals[sel],
-        max = pitVals[sel]
-      )
-    }
+    idx <- which(lowerPitVals < pitVals)
+    pitVals[idx] <- stats::runif(length(idx),
+      min = lowerPitVals[idx],
+      max = pitVals[idx]
+    )
   }
   pitVals
 }
