@@ -121,8 +121,9 @@ use std::sync::Mutex;
 ///     (serial execution).
 /// progress : bool, optional
 ///     If True, display a progress bar while fitting. Default is False.
-///     In Jupyter notebooks the bar renders as an ipywidget; in terminals
-///     it renders as a tqdm-style ANSI bar on stderr.
+///     In Jupyter notebooks the bar renders as an ipywidget if the
+///     ``ipywidgets`` package is installed; otherwise, and in terminals, it
+///     renders as a tqdm-style ANSI bar on stderr.
 ///
 /// Raises
 /// ------
@@ -1503,16 +1504,20 @@ impl ProgressTracker for KdamProgress {
 /// kdam falls back to `\r`-based stderr output which renders as a wall of duplicate lines in
 /// notebooks.
 ///
+/// Only if the modules that kdam makes the widget with can be imported: it panics otherwise,
+/// and a kernel does not need `ipywidgets` to run.
+///
 /// Deliberately not cached in a `OnceLock`: threads waiting on one while another runs the
 /// check (Python code) deadlock, holding the GIL or blocking a free-threaded stop-the-world
-/// pause. The check is a dict lookup, and `set_notebook` an idempotent atomic store.
+/// pause. The check is a dict lookup, plus two imports in a kernel, and `set_notebook` an
+/// idempotent atomic store.
 fn ensure_notebook_mode_set(py: Python) {
     let in_jupyter = py
         .import("sys")
         .and_then(|sys| sys.getattr("modules"))
         .and_then(|m| m.contains("ipykernel"))
         .unwrap_or(false);
-    if in_jupyter {
+    if in_jupyter && py.import("ipywidgets").is_ok() && py.import("IPython.display").is_ok() {
         kdam::set_notebook(true);
     }
 }

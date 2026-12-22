@@ -153,3 +153,65 @@ def test_concurrent_progress_fits_do_not_deadlock():
         capture_output=True,
         timeout=30,
     )
+
+
+# Stand-ins for a Jupyter kernel, which is recognised by its ipykernel module, and for
+# the widget libraries, recording what happens to the bar.
+PROGRESS_IN_NOTEBOOK = """
+import sys
+from types import ModuleType
+
+import numpy as np
+from isodistrreg import IDR
+
+bars = []
+
+class Widget:
+    def __init__(self, children=(), **kwargs):
+        self.children = tuple(children)
+        self.__dict__.update(kwargs)
+
+class IntProgress(Widget):
+    def __init__(self, **kwargs):
+        self.values = []
+        super().__init__(**({"value": 0} | kwargs))
+        bars.append(self)
+
+    def __setattr__(self, name, value):
+        if name == "value":
+            self.values.append(value)
+        super().__setattr__(name, value)
+
+def module(name, **attributes):
+    module = sys.modules[name] = ModuleType(name)
+    module.__dict__.update(attributes)
+    return module
+
+def fit():
+    return IDR(np.arange(50.0), np.arange(50.0), progress=True)
+
+module("ipykernel")
+display = module("IPython.display", display=lambda widget: None)
+module("IPython", display=display)
+module("ipywidgets", IntProgress=IntProgress, HTML=Widget, HBox=Widget)
+"""
+
+
+def run_in_notebook(code):
+    # In a subprocess, as the bar stays in notebook mode once it has been there.
+    return subprocess.run(
+        [sys.executable, "-c", PROGRESS_IN_NOTEBOOK + code],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("missing", ["ipywidgets", "IPython.display"])
+def test_progress_in_notebook_without_widgets(missing):
+    # ipykernel does not depend on ipywidgets. The bar is then written to stderr.
+    result = run_in_notebook(
+        f"sys.modules[{missing!r}] = None; assert len(fit().thresholds) == 50"
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Fitting IDR" in result.stderr
