@@ -180,41 +180,60 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
     ///
     /// # Arguments
     ///
-    /// The number of observations is `n` and their dimensionality is `p`. The number of groups is `g`.
+    /// The number of observations is `n` and the dimension of their covariates is `p`.
     ///
-    /// - `covariates`: A `n x p` matrix containing a row for each observation.
-    /// - `responses`: A length-`n` vector.
-    /// - `weights`: A length-`n` vector with positive numbers.
-    /// - `groups`: A length-`p` vector with the group index (`0`, `1`, ..., `g - 1`) of each covariate
-    ///   index.
-    /// - `orders`: A length-`g` vector of the orders of the groups.
+    /// - `x`: The covariates, as a row-major `n x p` matrix with a row for each observation.
+    /// - `y`: The `n` responses.
+    /// - `y_observed`: For each response, whether it was observed (`true`) or right-censored
+    ///   (`false`). `None` means that all were observed. Censoring is not supported in combination
+    ///   with the hazard rate order, or with more than [`MAX_LOWER_SET_NODES`] distinct covariates.
+    /// - `sample_weight`: The `n` nonnegative weights, all equal if `None`. Observations with zero
+    ///   weight are dropped.
+    /// - `covariate_order`: The groups of columns of `x` that are compared together and the partial
+    ///   order for each of them, see [`CovariateGroups::parse`]. Ungrouped columns are compared
+    ///   individually.
+    /// - `response_order`: The stochastic order between the CDFs of comparable covariates.
+    /// - `decreasing`: Whether the distributions decrease instead of increase in the covariate.
+    /// - `config`: Settings of the solver for uncensored responses.
+    /// - `progress`: Is notified after each threshold.
     ///
     /// # Details
     ///
-    /// This implements the multivariate branch of the R code for `stoch == "sd"`:
-    /// - Transform X "by groups" according to their `orders` (only `ComponentWise` and
-    ///   `StochasticDominance` are required here; `IncreasingConvexOrder` is also supported for
-    ///   completeness).
-    /// - Aggregate duplicate covariate rows to unique rows; keep, for each unique row j,
-    ///   all responses `y_j` and the sum of weights `w_j`.
-    /// - Build a partial order using the componentwise order on the transformed (prepared) X
-    ///   and reduce it to cover relations (a transitive reduction) to keep the constraint
-    ///   set small.
-    /// - For each threshold z in `unique(responses)` except the last, solve the QP
+    /// - The columns in each group are transformed such that a component-wise comparison gives the
+    ///   order of the group: sorted decreasingly for [`PartialOrder::StochasticDominance`], followed
+    ///   by a cumulative sum for [`PartialOrder::IncreasingConvexOrder`].
+    /// - Duplicate rows are aggregated. For each unique row `j`, all responses `y_j` and the sum of
+    ///   weights `w_j` are kept.
+    /// - The component-wise order on the unique rows is reduced to its cover relations (a transitive
+    ///   reduction) to keep the constraint set small.
+    ///
+    /// Without censoring, each threshold `z` in the unique responses, except the last one, is a
+    /// quadratic program.
+    ///
+    /// - Under the stochastic dominance order, this is
     ///   min 1/2 x' P x + q' x s.t. A x >= 0
     ///   where `P = diag(w_j)` and `q_j = -w_j * F_j(z)` with `F_j(z)` the empirical CDF of the
-    ///   responses attached to row j at threshold z. Warm start and cost updates are used
-    ///   to accelerate repeated solves.
-    /// - Clamp to [0,1], record whether the solver hit the iteration limit, and make the
-    ///   emitted CDFs exactly monotone in both the threshold and the covariate direction
-    ///   (a per-threshold sweep along the cover edges plus a clip against the previous
-    ///   threshold's row; the largest absorbed violation is the diagnostic "precision").
-    ///   A trailing column of ones is appended for the last threshold.
+    ///   responses attached to row j at threshold z. Consecutive solves are warm started.
+    /// - Under the hazard rate order, `x` is the survival function and the constraints are on the
+    ///   ratios of the survivals at `z` and at the previous threshold, so these depend on the
+    ///   previous solution.
+    /// - Solutions are clamped to [0, 1], and made exactly monotone in both the threshold and the
+    ///   covariate direction (a per-threshold sweep along the cover edges plus a clip against the
+    ///   previous threshold's row).
+    ///
+    /// With censored responses, thresholds are the unique uncensored responses, and the fit is an
+    /// exact min-max formula over the recursively clipped Kaplan-Meier estimators of sets of
+    /// covariates. The solver enumerates the lower sets of the covariates, so the run time grows
+    /// quickly with the number of covariates that are incomparable to each other: a few hundred
+    /// covariates in a (near) total order are feasible, but only a few dozen in an arbitrary order.
     ///
     /// # Returns
     ///
-    /// Returns `N x K_plus_1` CDFs (`K_plus_1` = number of unique thresholds), `precision`,
-    /// and the fraction of thresholds with `MaxIterationsReached`.
+    /// The [`Fit`], with a CDF value for each unique covariate and threshold in [`Fit::cdfs`]. Its
+    /// [`Fit::quality_indicators`] have the largest violation of monotonicity that was repaired, and
+    /// the fraction of thresholds for which the solver converged.
+    ///
+    /// If all observations are dropped or censored, the fit has no thresholds.
     ///
     /// # Examples
     ///
