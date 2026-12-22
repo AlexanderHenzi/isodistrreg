@@ -29,8 +29,9 @@
 #'   sample would otherwise be the full training data.
 #' @param replace draw samples with (\code{TRUE}, \code{1}) or without
 #'     (\code{FALSE}, \code{0}) replacement?
-#' @param grid grid on which the predictive CDFs are evaluated. Default are
-#'     the unique values of \code{y}.
+#' @param grid grid on which the predictive CDFs are evaluated, returned in
+#'     increasing order as \code{points}. Default are the unique values of
+#'     \code{y}.
 #' @param seed integer seed for the random number generator. Only relevant
 #'   when (su)bagging is active.
 #' @param n_jobs number of worker threads used to fit the individual subsamples
@@ -134,10 +135,11 @@ idrbag <- function(y,
     }
   }
   if (!is.null(grid)) {
-    if (!is.vector(grid, "numeric") || anyNA(grid)) {
-      stop("'grid' must be a numeric vector without NAs")
+    if (!is.vector(grid, "numeric") || length(grid) == 0 || anyNA(grid)) {
+      stop("'grid' must be a non-empty numeric vector without NAs")
     }
-    grid <- as.double(grid)
+    # crps(), pit() and plot() rely on increasing jump points.
+    grid <- sort(as.double(grid))
   }
 
   # Pack the column indices into the orders list

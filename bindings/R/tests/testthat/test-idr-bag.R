@@ -63,3 +63,24 @@ test_that("idrbag() rejects full-size samples without replacement", {
   bootstrap <- idrbag(y, X, b = 10, p = 0.9, replace = TRUE, progress = FALSE)
   expect_s3_class(bootstrap, "idr")
 })
+
+test_that("idrbag() gives the same predictions for a grid in any order", {
+  bag <- function(grid) {
+    idrbag(
+      c(2, 1, 4, 3, 6, 5, 8, 7), data.frame(x = as.double(1:8)),
+      newdata = data.frame(x = c(1, 4.5, 8)),
+      b = 5, p = 0.5, grid = grid, seed = 1, progress = FALSE
+    )
+  }
+  y <- c(2, 4, 7)
+  sorted <- bag(c(1, 3, 5, 8))
+  unsorted <- bag(c(5, 1, 8, 3))
+  expect_equal(unsorted$points, sorted$points)
+  expect_equal(unsorted$cdf, sorted$cdf)
+  expect_equal(crps(unsorted, y), crps(sorted, y))
+  expect_equal(
+    pit(unsorted, y, randomize = FALSE),
+    pit(sorted, y, randomize = FALSE)
+  )
+  expect_error(bag(numeric(0)), "non-empty")
+})

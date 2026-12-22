@@ -86,8 +86,9 @@ sample would otherwise be the full training data.}
 \item{replace}{draw samples with (\code{TRUE}, \code{1}) or without
 (\code{FALSE}, \code{0}) replacement?}
 
-\item{grid}{grid on which the predictive CDFs are evaluated. Default are
-the unique values of \code{y}.}
+\item{grid}{grid on which the predictive CDFs are evaluated, returned in
+increasing order as \code{points}. Default are the unique values of
+\code{y}.}
 
 \item{seed}{integer seed for the random number generator. Only relevant
 when (su)bagging is active.}
