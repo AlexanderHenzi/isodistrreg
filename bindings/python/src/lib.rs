@@ -2038,27 +2038,15 @@ fn isotonic_1d_covariate<'py>(
     ) -> PyResult<(Vec<f64>, usize)> {
         let mut flat = Vec::new();
         let mut output_length: Option<usize> = None;
-        let mut err: Option<PyErr> = None;
-        Zip::from(x.lanes(axis))
-            .and(y.lanes(axis))
-            .and(weight.lanes(axis))
-            .for_each(|c, r, w| {
-                if err.is_some() {
-                    return;
-                }
-                let iter = total_order::tonic_regression::<D, f64, _>(izip!(
-                    c.iter().copied(),
-                    r.iter().copied(),
-                    w.iter().copied(),
-                ));
-                if let Err(e) = reconcile_length(&mut output_length, iter.len()) {
-                    err = Some(e);
-                    return;
-                }
-                flat.extend(iter);
-            });
-        if let Some(e) = err {
-            return Err(e);
+        // Not `Zip`: it may visit the lanes in any order, and `flat` is row-major.
+        for (c, r, w) in izip!(x.lanes(axis), y.lanes(axis), weight.lanes(axis)) {
+            let iter = total_order::tonic_regression::<D, f64, _>(izip!(
+                c.iter().copied(),
+                r.iter().copied(),
+                w.iter().copied(),
+            ));
+            reconcile_length(&mut output_length, iter.len())?;
+            flat.extend(iter);
         }
         Ok((flat, output_length.unwrap_or(0)))
     }
@@ -2115,7 +2103,7 @@ fn isotonic_multidim_covariate<'py>(
     cov_shape.push(covariate_dimension);
 
     // Align the rank of responses and weights with covariates (which has an extra `d` axis) so
-    // that `Zip` can iterate them in lockstep.
+    // that their chunks can be iterated in lockstep.
     let covariates = x.broadcast(IxDyn(&cov_shape)).unwrap();
     let responses = y
         .broadcast(IxDyn(&scalar_shape))
@@ -2136,29 +2124,21 @@ fn isotonic_multidim_covariate<'py>(
 
     let mut flat = Vec::new();
     let mut output_length: Option<usize> = None;
-    let mut err: Option<PyErr> = None;
-    Zip::from(covariates.exact_chunks(IxDyn(&cov_chunk)))
-        .and(responses.exact_chunks(IxDyn(&scalar_chunk)))
-        .and(weights.exact_chunks(IxDyn(&scalar_chunk)))
-        .for_each(|c, r, w| {
-            if err.is_some() {
-                return;
-            }
-            let result = partial_order_regression(
-                &row_major(c),
-                &row_major(r),
-                &row_major(w),
-                covariate_dimension,
-                decreasing,
-            );
-            if let Err(e) = reconcile_length(&mut output_length, result.len()) {
-                err = Some(e);
-                return;
-            }
-            flat.extend(result);
-        });
-    if let Some(e) = err {
-        return Err(e);
+    // Not `Zip`: it may visit the chunks in any order, and `flat` is row-major.
+    for (c, r, w) in izip!(
+        covariates.exact_chunks(IxDyn(&cov_chunk)),
+        responses.exact_chunks(IxDyn(&scalar_chunk)),
+        weights.exact_chunks(IxDyn(&scalar_chunk)),
+    ) {
+        let result = partial_order_regression(
+            &row_major(c),
+            &row_major(r),
+            &row_major(w),
+            covariate_dimension,
+            decreasing,
+        );
+        reconcile_length(&mut output_length, result.len())?;
+        flat.extend(result);
     }
 
     let mut result_shape = outer_shape;

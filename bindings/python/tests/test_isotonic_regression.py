@@ -131,3 +131,19 @@ def test_broadcasting():
         isotonic_regression([1, 2], sample_weight=[[[2.0]]], constraints=[(1, 0)]),
         [[[1.5, 1.5]]],
     )
+
+
+@pytest.mark.parametrize("decreasing", [False, True])
+@pytest.mark.parametrize("X", [np.arange(4.0), np.tile(np.arange(4.0), (2, 1)).T])
+def test_broadcast_regressions_keep_their_position(X, decreasing):
+    # An argument of shape (2, 1, 1) is laid out along the first axis, which must not
+    # decide the order in which the regressions are written.
+    rows = np.random.default_rng(0).normal(size=(3, 4))
+    groups = np.array([1.0, 2.0]).reshape(2, 1, 1)
+    for y, weight in [(rows, groups), (groups, np.exp(rows))]:
+        result = isotonic_regression(y, X, weight, decreasing)
+        assert result.shape == (2, 3, 4)
+        y, weight = np.broadcast_arrays(y, weight)
+        for i, j in np.ndindex(2, 3):
+            expected = isotonic_regression(y[i, j], X, weight[i, j], decreasing)
+            np.testing.assert_array_equal(result[i, j], expected)
