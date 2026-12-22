@@ -1,6 +1,7 @@
 use crate::progress::ProgressTracker;
 use crate::routines::kaplan_meier;
 use crate::structures::{Decreasing, Direction, Increasing};
+use crate::total_order::hazard_rate_order::routines::remaining_weights;
 use crate::total_order::routines::{
     pool_partitions_from_right_zero_weight_blocks, single_response,
 };
@@ -17,9 +18,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     }
 
     let observations = &context.observations;
-    // The algorithm mutates `covariate_statistics` (decrementing weights as observations are
-    // consumed). Clone once at entry so the caller's context stays immutable.
-    let mut covariate_statistics = context.covariate_statistics.clone();
+    let covariate_statistics = &context.covariate_statistics;
     progress.set_total(context.n_threshold());
     let n_covariate = covariate_statistics.len();
 
@@ -30,7 +29,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     }
     if context.n_threshold() == 1 {
         // Single threshold -> simple binary isotonic regression with censoring amount
-        return single_response::<D, _>(observations.clone(), covariate_statistics);
+        return single_response::<D, _>(observations.clone(), covariate_statistics.clone());
     }
     if n_covariate == 1 {
         // Single covariate -> a single Kaplan-Meier curve. Censored responses are
@@ -43,19 +42,14 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     let mut cdfs = Vec::with_capacity(context.n_threshold() * n_covariate);
     let mut partitions: Vec<WeightedPartition> = Vec::with_capacity(n_covariate);
 
-    // Index (+1; 0 = none) of each covariate's last observation — preprocessing
-    // guarantees every observation in the context has positive weight. Once it is
-    // consumed no mass remains in the group, so the raw Kaplan-Meier estimator (when
-    // it is an event) respectively the at-risk mass (when censored) is exactly 0 — a
-    // purely combinatorial fact. Pin those cases below: the running f32 weight
-    // bookkeeping drifts a few ulps off the exact zero otherwise. Whether the last
-    // observation is an event decides DEATH (CDF pinned at 1) versus FROZEN (all mass
-    // censored away, estimator stays positive, CDF stays below 1).
-    let mut last_positive = vec![0usize; n_covariate];
-    for (d, o) in observations.iter().enumerate() {
-        debug_assert!(o.weight > 0.0);
-        last_positive[o.x] = d + 1;
-    }
+    // Preprocessing guarantees every observation in the context has positive weight, so a
+    // group's remaining weight is exactly 0 from its last observation on and positive
+    // before. Then the raw Kaplan-Meier estimator (when that observation is an event)
+    // respectively the at-risk mass (when censored) becomes exactly 0. The former is DEATH
+    // (CDF pinned at 1), the latter FROZEN (all mass censored away, estimator stays
+    // positive, CDF stays below 1).
+    debug_assert!(observations.iter().all(|o| o.weight > 0.0));
+    let (remaining_weights, total_weights) = remaining_weights(observations, n_covariate);
 
     // Preprocessing discards censored observations sorting before the first event (they
     // only shrink mass that the covariate statistics already exclude), so the stream
@@ -65,7 +59,12 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     debug_assert!(observations[data_index].observed);
 
     let mut estimators = vec![1.0; n_covariate];
-    let mut at_risk: Vec<_> = covariate_statistics.iter().map(|cs| cs.weight).collect();
+    let mut at_risk = total_weights.clone();
+    // Each group's estimator and remaining weight just after its latest censoring. The
+    // Kaplan-Meier factors of the events since then telescope to one quotient of remaining
+    // weights. A product of one rounded factor per event would drift.
+    let mut base_estimators = estimators.clone();
+    let mut base_weights = total_weights;
 
     let mut zero_count = 0;
 
@@ -75,11 +74,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         // Preprocessing contract (the first observation is an event) — debug-only, like
         // the equivalent check in the stochastic-dominance fast path.
         debug_assert!(first_observation.observed);
-        estimators[first_observation.x] -= first_observation.weight / at_risk[first_observation.x];
-        if data_index + 1 == last_positive[first_observation.x] {
-            // This event consumes the group's whole remaining mass — death, exactly.
-            estimators[first_observation.x] = 0.0;
-        }
+        estimators[first_observation.x] =
+            remaining_weights[data_index] / base_weights[first_observation.x];
         let total_at_risk = at_risk[..=first_observation.x].iter().sum();
         partitions.push(WeightedPartition {
             index: first_observation.x + 1,
@@ -87,17 +83,12 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
             value: first_observation.weight / total_at_risk,
         });
         data_index += 1;
-        covariate_statistics[first_observation.x].weight -= first_observation.weight;
 
         while observations[data_index].y == threshold && observations[data_index].observed {
             let previous = &observations[data_index - 1];
             let observation = &observations[data_index];
 
-            estimators[observation.x] -= observation.weight / at_risk[observation.x];
-            if data_index + 1 == last_positive[observation.x] {
-                // This event consumes the group's whole remaining mass — death, exactly.
-                estimators[observation.x] = 0.0;
-            }
+            estimators[observation.x] = remaining_weights[data_index] / base_weights[observation.x];
             let total_at_risk = at_risk[(previous.x + 1)..=observation.x].iter().sum();
             partitions.push(WeightedPartition {
                 index: observation.x + 1,
@@ -106,7 +97,6 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
             });
             pool_partitions_from_right_zero_weight_blocks::<Decreasing, _>(&mut partitions);
 
-            covariate_statistics[observation.x].weight -= observation.weight;
             data_index += 1;
         }
 
@@ -114,11 +104,9 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
             .drain(..)
             .scan(0, |start_index, partition| {
                 let previous_index = mem::replace(start_index, partition.index);
-                // The raw first-threshold hazard can drift above 1 (the at-risk mass is
-                // an f32 subtraction while the event weight is accumulated directly, e.g.
-                // 0.2 / (10.2 - 10.0) = 1.000001); clamp into [0, 1] before repeating.
-                // This is the earliest safe point: clamping at push time would feed
-                // altered values into the pooling averages.
+                // A pooled first-threshold hazard can round above 1; clamp into [0, 1]
+                // before repeating. This is the earliest safe point: clamping at push
+                // time would feed altered values into the pooling averages.
                 Some(repeat_n(
                     partition.value.clamp(0.0, 1.0),
                     partition.index - previous_index,
@@ -132,8 +120,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         cdfs.iter().map(|v| 1.0 - v).collect()
     };
     // Pin every leading group that can no longer hold mass — exactly, no epsilon:
-    // - `estimators == 0.0` marks groups whose last positive observation was an event
-    //   (snapped above via `last_positive`): they died at the first threshold.
+    // - `estimators == 0.0` marks groups whose last observation was an event: they died
+    //   at the first threshold.
     // - `survival == 0.0` additionally catches fully-censored covariates lying INSIDE
     //   a dying event's partition span: their at-risk mass is exactly 0, so the span's
     //   value is exactly 1 and their fitted survival exactly 0. Without pinning, the
@@ -152,13 +140,10 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         let observation = observations[data_index];
         debug_assert!(!observation.observed);
 
-        at_risk[observation.x] *=
-            1.0 - observation.weight / covariate_statistics[observation.x].weight;
-        covariate_statistics[observation.x].weight -= observation.weight;
-        if data_index + 1 == last_positive[observation.x] {
-            // Fully censored away: the remaining at-risk mass is exactly 0.
-            at_risk[observation.x] = 0.0;
-        }
+        let remaining_weight = remaining_weights[data_index];
+        at_risk[observation.x] *= remaining_weight / (remaining_weight + observation.weight);
+        base_estimators[observation.x] = estimators[observation.x];
+        base_weights[observation.x] = remaining_weight;
         data_index += 1;
     }
 
@@ -180,19 +165,17 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
             }
 
             let observation = &observations[data_index];
-            // The group at the cursor dies here exactly when this event is its
-            // last positive-weight observation: censored mass at earlier responses
-            // already left, none remains at later ones, so the event consumes the
-            // whole remaining mass — an exact index check, no weight comparison.
+            // The group at the cursor dies here exactly when this event is its last
+            // observation: censored mass at earlier responses already left, none remains
+            // at later ones, so the event consumes the whole remaining mass.
             if observation.x == zero_count
                 && observation.observed
-                && data_index + 1 == last_positive[observation.x]
+                && remaining_weights[data_index] == 0.0
             {
-                // No need to update the weight total in the covariate static or estimator,
-                // they won't be used from now on
+                // No need to update the estimator, it won't be used from now on
                 zero_count += 1;
-                // Skip groups that already died earlier (estimators snapped to an
-                // exact 0 at their final event; frozen groups stay positive)
+                // Skip groups that already died earlier (estimators reach an exact 0 at
+                // their final event; frozen groups stay positive)
                 while zero_count < n_covariate && estimators[zero_count] == 0.0 {
                     zero_count += 1;
                 }
@@ -211,15 +194,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         {
             let observation = &observations[data_index];
 
-            let share_of_remaining =
-                observation.weight / covariate_statistics[observation.x].weight;
-            estimators[observation.x] *= 1.0 - share_of_remaining;
-            covariate_statistics[observation.x].weight -= observation.weight;
-            if data_index + 1 == last_positive[observation.x] {
-                // This event consumes the group's whole remaining mass — death,
-                // exactly.
-                estimators[observation.x] = 0.0;
-            }
+            estimators[observation.x] = base_estimators[observation.x]
+                * (remaining_weights[data_index] / base_weights[observation.x]);
 
             // Push every covariate up to and including the event's, pooling after
             // each push (mirrors the uncensored kernel). Pushing the cursor and the
@@ -256,13 +232,10 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
             let observation = observations[data_index];
             debug_assert!(!observation.observed);
 
-            at_risk[observation.x] *=
-                1.0 - observation.weight / covariate_statistics[observation.x].weight;
-            covariate_statistics[observation.x].weight -= observation.weight;
-            if data_index + 1 == last_positive[observation.x] {
-                // Fully censored away: the remaining at-risk mass is exactly 0.
-                at_risk[observation.x] = 0.0;
-            }
+            let remaining_weight = remaining_weights[data_index];
+            at_risk[observation.x] *= remaining_weight / (remaining_weight + observation.weight);
+            base_estimators[observation.x] = estimators[observation.x];
+            base_weights[observation.x] = remaining_weight;
             data_index += 1;
         }
 
@@ -299,6 +272,8 @@ mod test {
     use crate::test::is_relative_eq_vec;
     use crate::total_order::hazard_rate_order::censored::algorithm;
     use crate::total_order::preprocessing::preprocess_censored;
+    use rand::rngs::StdRng;
+    use rand::{RngExt, SeedableRng};
 
     fn execute_test<const N: usize, const N_COVARIATE: usize, const N_THRESHOLD: usize>(
         x: [f64; N],
@@ -594,5 +569,46 @@ mod test {
             [1.0, 9.0, 10.0, 10.0],
             [[1.0 / 3.0, 1.0 / 3.0], [1.0 / 3.0, 1.0 / 3.0], [1.0, 0.5]],
         );
+    }
+
+    /// Two groups without overlap are never pooled. With only the very last observation
+    /// censored, each has its own empirical CDF.
+    #[test]
+    fn test_large_groups_do_not_drift() {
+        let n = 50_000;
+        let x: Vec<_> = (0..2 * n).map(|i| (i / n) as f64).collect();
+        let y: Vec<_> = (0..2 * n).map(|i| i as f64).collect();
+        let observed: Vec<_> = (0..2 * n).map(|i| i < 2 * n - 1).collect();
+        let context = preprocess_censored(&x, &y, &observed, &vec![1.0; 2 * n]).unwrap();
+        let cdfs = algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+        for (i, row) in cdfs.as_chunks::<2>().0.iter().enumerate() {
+            for (group, &value) in row.iter().enumerate() {
+                let count = (i + 1).saturating_sub(group * n).min(n);
+                let expected = count as f64 / n as f64;
+                assert!(
+                    (f64::from(value) - expected).abs() < 1e-6,
+                    "threshold {i}, group {group}: {value} instead of {expected}",
+                );
+            }
+        }
+    }
+
+    /// Unequal weights, whose f32 sums round differently in every order: groups whose last
+    /// observation is censored never die, and stay ordered.
+    #[test]
+    fn test_large_groups_with_censored_tail_stay_below_one() {
+        let n = 200_000;
+        let mut rng = StdRng::seed_from_u64(0);
+        for _ in 0..5 {
+            let x: Vec<_> = (0..n).map(|i| (i % 2) as f64).collect();
+            let y: Vec<_> = (0..n).map(|i| i as f64).collect();
+            let observed: Vec<_> = (0..n).map(|i| rng.random_bool(0.5) && i < n - 2).collect();
+            let weight: Vec<_> = (0..n).map(|_| rng.random_range(0.1..5.0f64)).collect();
+            let context = preprocess_censored(&x, &y, &observed, &weight).unwrap();
+            let cdfs = algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+            for row in cdfs.as_chunks::<2>().0 {
+                assert!(1.0 > row[0] && row[0] >= row[1], "{row:?}");
+            }
+        }
     }
 }

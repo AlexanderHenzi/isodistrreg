@@ -3,9 +3,9 @@
 //! The SD-censored fast path runs its entire inner loop in f32 and needs to
 //! distinguish "this weight is exactly zero up to f32 round-off" from "this weight is
 //! genuinely zero"; per-call-site interpretation lives next to each call. (Both
-//! hazard-rate kernels instead track each group's last observation exactly — remaining
-//! weights that are 0 after it / `last_positive` indices — which decides group death and
-//! lets them pin estimators, at-risk masses and survivals to exact zeros.)
+//! hazard-rate kernels instead track each group's last observation exactly, by remaining
+//! weights that are 0 after it, which decides group death and lets them pin estimators,
+//! at-risk masses and survivals to exact zeros.)
 
 /// Dynamic f32-noise floor for running sums and differences of observation weights
 /// totalling `total_weight`.
