@@ -12,8 +12,8 @@
 #' @param X data frame of numeric or ordered factor variables (the regression
 #'   covariates).
 #' @param y_observed vector of indicators (TRUE or 1 for observed, FALSE or 0
-#'   for right-censored). At least one observation must be uncensored. Default
-#'   is all observed (\code{rep(TRUE, length(y))}).
+#'   for right-censored). At least one observation with positive weight must be
+#'   uncensored. Default is all observed (\code{rep(TRUE, length(y))}).
 #' @param weights vector of finite, non-negative weights (same length as y),
 #'   at least one of which must be positive; observations with zero weight are
 #'   dropped from the fit. Default is all weights equal to one. Weights are
@@ -303,6 +303,9 @@ validate <- function(y,
     }
     if (!any(weights > 0)) {
       stop("at least one weight must be positive")
+    }
+    if (!is.null(y_observed) && !any(y_observed & weights > 0)) {
+      stop("at least one observation with positive weight must be uncensored")
     }
     weights <- as.double(weights)
   }

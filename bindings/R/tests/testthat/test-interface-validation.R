@@ -202,3 +202,17 @@ test_that("sd and icx orders reject groups with ordered factors", {
     expect_equal(alone$cdf, idr(y, X, progress = FALSE)$cdf)
   }
 })
+
+test_that("zero-weight observations do not count as uncensored", {
+  X <- data.frame(x = as.double(1:3))
+  y_observed <- c(TRUE, FALSE, FALSE)
+  weights <- c(0, 1, 1)
+  expect_error(
+    idr(1:3, X, y_observed, weights, progress = FALSE),
+    "uncensored"
+  )
+  expect_error(
+    idrbag(1:3, X, y_observed, weights, b = 2, p = 0.5, progress = FALSE),
+    "uncensored"
+  )
+})

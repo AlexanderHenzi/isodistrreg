@@ -16,8 +16,8 @@ idr(y, X, y_observed = NULL, weights = NULL, decreasing = FALSE,
 covariates).}
 
 \item{y_observed}{vector of indicators (TRUE or 1 for observed, FALSE or 0
-for right-censored). At least one observation must be uncensored. Default
-is all observed (\code{rep(TRUE, length(y))}).}
+for right-censored). At least one observation with positive weight must be
+uncensored. Default is all observed (\code{rep(TRUE, length(y))}).}
 
 \item{weights}{vector of finite, non-negative weights (same length as y),
 at least one of which must be positive; observations with zero weight are
