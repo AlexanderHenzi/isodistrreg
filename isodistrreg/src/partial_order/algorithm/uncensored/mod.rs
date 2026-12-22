@@ -1006,6 +1006,47 @@ mod test {
         }
     }
 
+    /// On this cover graph, the ordering of the KKT matrix compares adjacency lists of different
+    /// lengths. That may not make the fit depend on what was in memory before.
+    #[test]
+    fn repeated_fits_are_identical() {
+        #[rustfmt::skip]
+        let covariates = [
+            5.0, 11.0, 4.0,  0.0, 1.0, 1.0,  13.0, 2.0, 14.0,  4.0, 14.0, 10.0,  8.0, 3.0, 5.0,
+            14.0, 8.0, 6.0,  2.0, 10.0, 7.0,  11.0, 13.0, 2.0,  6.0, 6.0, 13.0,  3.0, 0.0, 11.0,
+            12.0, 4.0, 0.0,  1.0, 12.0, 8.0,  10.0, 5.0, 9.0,  9.0, 7.0, 3.0,  7.0, 9.0, 12.0,
+        ];
+        let responses = [
+            12.0, 4.0, 11.0, 6.0, 9.0, 3.0, 2.0, 5.0, 8.0, 13.0, 0.0, 10.0, 7.0, 14.0, 1.0,
+        ];
+        let fit = || {
+            Fit::fit(
+                &covariates,
+                &responses,
+                None,
+                None::<&[f64]>,
+                CovariateGroups::empty(3),
+                StochasticOrder::StochasticDominance,
+                false,
+                Config::default(),
+                &crate::NoProgress,
+            )
+            .unwrap()
+            .cdfs
+        };
+        let first = fit();
+        for _ in 0..200 {
+            // Put something else than zeros in the memory that is likely to be used next
+            for size in [1 << 10, 1 << 11, 1 << 12, 1 << 13] {
+                drop(std::hint::black_box(vec![
+                    0x5a5a_5a5a_5a5a_5a5a_u64;
+                    size / 8
+                ]));
+            }
+            assert_eq!(fit(), first);
+        }
+    }
+
     /// The QP is solved on power-of-two-normalized weights, so rescaling all weights
     /// by a power of two solves the bitwise-identical problem: the fits are equal.
     #[test]

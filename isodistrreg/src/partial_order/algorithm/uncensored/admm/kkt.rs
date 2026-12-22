@@ -49,10 +49,13 @@
 //! runs on the same input are bit-identical.
 
 use std::cell::RefCell;
+use std::mem::MaybeUninit;
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::{LltParams, LltRegularization};
+use faer::perm::PermRef;
 use faer::sparse::linalg::SupernodalThreshold;
+use faer::sparse::linalg::amd;
 use faer::sparse::linalg::cholesky::{
     CholeskySymbolicParams, LltRef, SymbolicCholesky, SymmetricOrdering,
     factorize_symbolic_cholesky,
@@ -186,10 +189,11 @@ impl KktFactor {
 
         let pattern =
             SymbolicSparseColMatRef::<'_, usize>::new_checked(n, n, &col_ptr, None, &row_idx);
+        let (order, inverse_order) = fill_reducing_order(pattern);
         let symbolic = factorize_symbolic_cholesky(
             pattern,
             Side::Upper,
-            SymmetricOrdering::Amd,
+            SymmetricOrdering::Custom(PermRef::new_checked(&order, &inverse_order, n)),
             CholeskySymbolicParams {
                 supernodal_flop_ratio_threshold: threshold,
                 ..Default::default()
@@ -345,6 +349,39 @@ impl KktFactor {
             faer::sparse::linalg::cholesky::SymbolicCholeskyRaw::Supernodal(_)
         )
     }
+}
+
+/// The AMD ordering of `pattern`, as a permutation and its inverse.
+///
+/// This is what [`SymmetricOrdering::Amd`] computes, except for the zeroed workspace. AMD in faer
+/// 0.23 compares the adjacency lists of two nodes without checking that they are equally long, so
+/// it reads past the end of the shorter one and uses the value it finds as an index. In faer's own
+/// uninitialized workspace that value can be anything and the indexing panics now and then. In a
+/// zeroed workspace it is a node index, and as lists of different length are never merged, the
+/// result doesn't depend on it.
+///
+/// TODO: Use `SymmetricOrdering::Amd` when upgrading to faer 0.24, which checks the lengths.
+fn fill_reducing_order(pattern: SymbolicSparseColMatRef<'_, usize>) -> (Vec<usize>, Vec<usize>) {
+    let n = pattern.ncols();
+    let scratch = amd::order_maybe_unsorted_scratch::<usize>(n, pattern.compute_nnz());
+    let mut workspace = vec![
+        MaybeUninit::new(0usize);
+        scratch
+            .unaligned_bytes_required()
+            .div_ceil(size_of::<usize>())
+    ];
+
+    let mut order = vec![0; n];
+    let mut inverse_order = vec![0; n];
+    amd::order_maybe_unsorted(
+        &mut order,
+        &mut inverse_order,
+        pattern,
+        amd::Control::default(),
+        MemStack::new_any(&mut workspace),
+    )
+    .expect("fill-reducing ordering of the ADMM KKT matrix");
+    (order, inverse_order)
 }
 
 /// Numeric `LL^T` over the shared symbolic structure, for either precision.
