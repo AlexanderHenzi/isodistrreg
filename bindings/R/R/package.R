@@ -127,12 +127,7 @@
 #' }
 "_PACKAGE"
 
-#' Unload dll when package is unloaded
-#'
-#' @return
-#' No return value, called for side effects.
-#'
-#' @keywords internal
-.onUnload <- function(libpath) {
-  library.dynam.unload("isodistrreg", libpath)
-}
+# There is deliberately no .onUnload() hook that calls library.dynam.unload().
+# Fits and predictions hold external pointers whose finalizers are functions in
+# the shared library. R runs them at a garbage collection after the package is
+# unloaded, or when it quits, and crashes if the library is no longer loaded.
