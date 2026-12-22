@@ -255,11 +255,7 @@ validate <- function(y,
   if (!is.data.frame(X)) {
     stop("'X' must be a data.frame")
   }
-  if (!all(sapply(X, function(col) {
-    is.numeric(col) || is.ordered(col)
-  }))) {
-    stop("'X' must contain numeric or ordered factor variables")
-  }
+  check_columns(X, "X", ordered = TRUE)
   if (nrow(X) == 0) {
     stop("'X' must have at least 1 row")
   }
@@ -439,6 +435,37 @@ validate <- function(y,
   )
 }
 
+# Checks that data.matrix() turns each column of a data frame into one column of
+# usable numbers. `arg` is the name of the checked argument, for the messages.
+check_columns <- function(data, arg, ordered = FALSE) {
+  usable <- vapply(data, function(col) {
+    is.numeric(col) || (ordered && is.ordered(col))
+  }, NA)
+  if (!all(usable)) {
+    if (ordered) {
+      stop("'", arg, "' must contain numeric or ordered factor variables")
+    }
+    stop("'", arg, "' contains non-numeric variables")
+  }
+  for (i in seq_along(data)) {
+    name <- if (is.null(names(data))) i else names(data)[i]
+    # integer64 stores its bits in doubles. These count as numeric, but without
+    # the class they are meaningless.
+    if (inherits(data[[i]], "integer64")) {
+      stop(
+        "variable '", name, "' in '", arg, "' has class integer64; convert it ",
+        "with as.numeric() after loading the package bit64"
+      )
+    }
+    if (NCOL(data[[i]]) != 1) {
+      stop(
+        "variable '", name, "' in '", arg, "' is a matrix; store each of its ",
+        "columns as a separate variable"
+      )
+    }
+  }
+}
+
 # Whether `x` is one positive whole number that fits R's integer type. The check
 # for finiteness comes before the remainder, as Inf %% 1 is NaN.
 is_count <- function(x) {
@@ -548,11 +575,7 @@ predict.idrfit <- function(object,
   if (!is.data.frame(data)) {
     stop("'data' must be a data.frame")
   }
-  if (!all(sapply(data, function(col) {
-    is.numeric(col) || is.ordered(col)
-  }))) {
-    stop("'data' must contain numeric or ordered factor variables")
-  }
+  check_columns(data, "data", ordered = TRUE)
   if (nrow(data) == 0) {
     stop("'data' must have at least 1 row")
   }

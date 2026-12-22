@@ -216,3 +216,55 @@ test_that("zero-weight observations do not count as uncensored", {
     "uncensored"
   )
 })
+
+test_that("integer64 and matrix columns are rejected by name", {
+  # The storage format of bit64: the bits of a 64-bit integer in a double.
+  as_integer64 <- function(x) {
+    halves <- rbind(as.integer(x), ifelse(x < 0, -1L, 0L))
+    bytes <- writeBin(as.vector(halves), raw(), endian = "little")
+    structure(
+      readBin(bytes, "double", n = length(x), endian = "little"),
+      class = "integer64"
+    )
+  }
+  y <- as.double(1:3)
+  valid <- data.frame(a = y)
+  fit <- idr(y, valid, progress = FALSE)
+
+  int64 <- valid
+  int64$a <- as_integer64(1:3)
+  ensemble <- valid
+  ensemble$a <- matrix(c(1, 2, 3, 2, 3, 4), 3)
+
+  for (case in list(
+    list(data = int64, message = "'a' in '%s' has class integer64"),
+    list(data = ensemble, message = "'a' in '%s' is a matrix")
+  )) {
+    expect_rejected <- function(object, arg) {
+      expect_error(object, sprintf(case$message, arg))
+    }
+    expect_rejected(idr(y, case$data, progress = FALSE), "X")
+    expect_rejected(predict(fit, case$data), "data")
+    expect_rejected(
+      idrbag(y, valid,
+        newdata = case$data, b = 2, p = 0.5, progress = FALSE
+      ),
+      "newdata"
+    )
+    expect_rejected(cdf(case$data, 2), "predictions")
+    expect_rejected(qpred(case$data, 0.5), "predictions")
+    expect_rejected(crps(case$data, y), "predictions")
+    expect_rejected(pit(case$data, y), "predictions")
+  }
+
+  # A matrix with one column, such as the result of scale(), is fine.
+  scaled <- valid
+  scaled$a <- scale(y)
+  expect_equal(idr(y, scaled, progress = FALSE)$cdf, fit$cdf)
+  expect_equal(idr(y, unname(valid), progress = FALSE)$cdf, fit$cdf)
+  expect_error(crps(data.frame(a = "x"), 1), "non-numeric variables")
+  expect_error(
+    idr(1, data.frame(a = "x"), progress = FALSE),
+    "numeric or ordered factor variables"
+  )
+})

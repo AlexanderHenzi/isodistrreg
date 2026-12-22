@@ -81,9 +81,7 @@ cdf.data.frame <- function(predictions, thresholds) {
   if (anyNA(thresholds)) {
     stop("'thresholds' must not contain NAs")
   }
-  if (!all(sapply(predictions, is.numeric))) {
-    stop("'predictions' contains non-numeric variables")
-  }
+  check_columns(predictions, "predictions")
   if (anyNA(predictions)) {
     stop("'predictions' must not contain NAs")
   }
@@ -185,9 +183,7 @@ qpred.data.frame <- function(predictions, quantiles) {
            (min(quantiles) < 0 || max(quantiles) > 1))) {
     stop("quantiles must be a numeric vector with entries in [0,1] and no NAs")
   }
-  if (!all(sapply(predictions, is.numeric))) {
-    stop("'predictions' contains non-numeric variables")
-  }
+  check_columns(predictions, "predictions")
   if (anyNA(predictions)) {
     stop("'predictions' must not contain NAs")
   }
@@ -461,9 +457,7 @@ crps.data.frame <- function(predictions, y) {
   if (length(y) != 1 && length(y) != n) {
     stop("y must have length 1 or the same length as the predictions")
   }
-  if (!all(sapply(predictions, is.numeric))) {
-    stop("'predictions' contains non-numeric variables")
-  }
+  check_columns(predictions, "predictions")
   if (anyNA(predictions)) {
     stop("'predictions' must not contain NAs")
   }
@@ -629,9 +623,7 @@ pit.data.frame <- function(predictions,
   if (length(y) != n) {
     stop("'y' must have the same length as the predictions")
   }
-  if (!all(sapply(predictions, is.numeric))) {
-    stop("'predictions' contains non-numeric variables")
-  }
+  check_columns(predictions, "predictions")
   if (anyNA(predictions)) {
     stop("'predictions' must not contain NAs")
   }

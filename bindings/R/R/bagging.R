@@ -123,6 +123,7 @@ idrbag <- function(y,
     if (!is.data.frame(newdata)) {
       stop("'newdata' must be a data.frame")
     }
+    check_columns(newdata, "newdata", ordered = TRUE)
     if (nrow(newdata) == 0) {
       stop("'newdata' must have at least 1 row")
     }
