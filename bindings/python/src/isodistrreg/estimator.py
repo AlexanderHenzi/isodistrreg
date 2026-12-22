@@ -399,15 +399,18 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
             Probability levels in ``[0, 1]`` at which to evaluate every row's
             conditional quantile function.
         upper : bool, default=False
-            Return the upper quantile (the largest threshold at which the CDF
-            equals the level) instead of the lower one where the two differ.
+            Return the upper quantile (the smallest threshold at which the CDF
+            exceeds the level) instead of the lower one (the smallest threshold
+            at which the CDF reaches the level). At level 1 the two coincide.
+            At level 0 both are the smallest threshold with positive probability.
 
         Returns
         -------
         quantiles : ndarray of shape (n_samples,) or (n_samples, n_quantiles)
             ``quantiles[i, j]`` is the estimated ``q[j]``-quantile of the
-            response given covariates ``X[i]``. The trailing axis is dropped
-            for a scalar ``q``.
+            response given covariates ``X[i]``. It is ``inf`` where no
+            threshold qualifies, as when censoring keeps the CDF below the
+            level. The trailing axis is dropped for a scalar ``q``.
         """
         covariates = self._check_covariates(X)
         q = self._check_grid(q, "q")

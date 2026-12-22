@@ -308,6 +308,27 @@ class TestPredictionMethods:
         est = IsotonicDistributionalRegressor().fit(X, y)
         assert np.all(est.quantile(X, 0.5, upper=True) >= est.quantile(X, 0.5))
 
+    def test_quantile_at_a_level_the_cdf_attains(self):
+        # The CDF at 1 is 0.5, 1, 1, 1 and the one at 2 is 0, 0, 0.5, 1.
+        est = IsotonicDistributionalRegressor().fit(
+            [[1.0], [1.0], [2.0], [2.0]], [10.0, 20.0, 30.0, 40.0]
+        )
+        X = [[1.0], [2.0]]
+        np.testing.assert_array_equal(
+            est.quantile(X, [0.5, 1.0]), [[10.0, 20.0], [30.0, 40.0]]
+        )
+        np.testing.assert_array_equal(
+            est.quantile(X, [0.5, 1.0], upper=True), [[20.0, 20.0], [40.0, 40.0]]
+        )
+
+    def test_quantile_beyond_a_censored_cdf_is_infinite(self):
+        # Two of four responses are censored after the last event: the CDF ends at 0.5.
+        est = IsotonicDistributionalRegressor().fit(
+            [[1.0]] * 4, [1.0, 2.0, 3.0, 4.0], y_observed=[True, True, False, False]
+        )
+        np.testing.assert_array_equal(est.quantile([[1.0]], [0.5, 0.75]), [[2, np.inf]])
+        np.testing.assert_array_equal(est.quantile([[1.0]], 0.5, upper=True), [np.inf])
+
     def test_quantile_multivariate(self, data2d):
         X, y = data2d
         est = IsotonicDistributionalRegressor().fit(X, y)
