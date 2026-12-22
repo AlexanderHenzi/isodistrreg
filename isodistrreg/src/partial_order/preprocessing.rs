@@ -67,10 +67,14 @@ pub fn preprocess_censored<X: Float, Y: Float, W: Float>(
         .chunks_exact(covariate_groups.dimension)
         .flat_map(|covariate| unify_group_orders(covariate, covariate_groups))
         .collect();
+    // Canonicalize signed zeros (`-0.0 + 0.0 == +0.0`, every other value is unchanged). The sort
+    // uses `total_cmp`, which would place a censoring at -0.0 before an event at +0.0 although
+    // events come first among equal responses.
+    let y: Vec<_> = y.iter().map(|&y| y + Y::zero()).collect();
     // Aggregate duplicates: unique covariates, and sorted (covariate, response, weight) tuples
     group_by_covariate_censored(
         &x_converted,
-        y,
+        &y,
         observed,
         weight,
         covariate_groups.dimension,
@@ -470,5 +474,27 @@ fn group_by_covariate_censored<X: Float, Y: Float, W: Float>(
         x_unique: unique_covariates,
         x_weight: covariate_weight,
         thresholds,
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::preprocess_censored;
+    use crate::partial_order::CovariateGroups;
+
+    /// -0.0 equals 0.0, so an observation censored at -0.0 is still at risk at an event at 0.0.
+    #[test]
+    fn censored_negative_zero_is_at_risk_at_zero() {
+        let context = preprocess_censored(
+            &[0.0; 6],
+            &[-0.0, 0.0, 1.0],
+            &[false, true, true],
+            &[1.0; 3],
+            &CovariateGroups::empty(2),
+        );
+        assert_eq!(context.thresholds, [0.0, 1.0]);
+        assert_eq!(context.y, [0, 0, 1]);
+        assert_eq!(context.y_observed, [true, false, true]);
+        assert_eq!(context.x_weight, [3.0]);
     }
 }
