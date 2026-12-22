@@ -1733,7 +1733,9 @@ fn parse_config(
 ///     the multidimensional case.
 /// sample_weight : array_like, optional
 ///     Non-negative observation weights, at least one of them positive in each
-///     regression. Defaults to uniform weights.
+///     regression. Defaults to uniform weights. An observation of weight zero
+///     has no influence on the other fitted values; its own is one that
+///     satisfies the order.
 /// decreasing : bool, default False
 ///     Fit a monotone-decreasing regression instead of increasing.
 /// constraints : array_like of shape (m, 2), optional
@@ -2157,6 +2159,7 @@ fn isotonic_multidim_covariate<'py>(
 }
 
 /// Deduplicate a multidimensional covariate and run a partial-order regression on the result.
+/// Returns one value for each unique row of `x`, in lexicographic order.
 fn partial_order_regression(
     x: &[f64],
     y: &[f64],
@@ -2180,7 +2183,7 @@ fn partial_order_regression(
         weight,
     });
 
-    match decreasing {
+    let fit = match decreasing {
         false => partial_order::tonic_regression_pre_sorted::<Increasing, _, _>(
             obs,
             &edges,
@@ -2191,7 +2194,35 @@ fn partial_order_regression(
             &edges,
             &Average::new(),
         ),
+    };
+    if weight.iter().all(|&w| w > 0.0) {
+        return fit;
     }
+
+    // The preprocessing drops observations of weight zero, and with them the rows that have
+    // no others. Evaluate the fit at every unique row, extending it as in the total order:
+    // from the closest fitted rows below, or from the first level where there are none.
+    let mut rows: Vec<_> = x.chunks_exact(dimension).collect();
+    rows.sort_unstable_by(|l, r| lexicographic_cmp(l, r));
+    rows.dedup();
+    let [first, closest]: [fn(f64, f64) -> f64; 2] = match decreasing {
+        false => [f64::min, f64::max],
+        true => [f64::max, f64::min],
+    };
+    let first_level = fit
+        .iter()
+        .copied()
+        .reduce(first)
+        .expect("every regression has an observation with positive weight");
+    rows.into_iter()
+        .map(|row| {
+            izip!(context.x.chunks_exact(dimension), &fit)
+                .filter(|(fitted_row, _)| izip!(*fitted_row, row).all(|(f, r)| f <= r))
+                .map(|(_, &value)| value)
+                .reduce(closest)
+                .unwrap_or(first_level)
+        })
+        .collect()
 }
 
 /// Write the values yielded by `iter` into `out` in order; the iterator must yield at least

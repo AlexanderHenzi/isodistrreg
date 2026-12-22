@@ -198,3 +198,32 @@ def test_zero_weights_with_constraints(y, weight, constraints, decreasing):
 def test_every_regression_needs_a_positive_weight(scheme, weight):
     with pytest.raises(ValueError, match="at least one positive value"):
         isotonic_regression([1, 3, 2], sample_weight=weight, **scheme)
+
+
+@pytest.mark.parametrize("decreasing", [False, True])
+@pytest.mark.parametrize(
+    "weight", [[1, 0, 1, 1], [0, 1, 1, 1], [1, 1, 1, 0], [0, 0, 1, 0], [1, 0, 0, 1]]
+)
+def test_zero_weight_covariates_are_kept(weight, decreasing):
+    y, x = [3, 5, 1, 2], np.array([1, 2, 4, 3])
+    expected = isotonic_regression(y, x, weight, decreasing)
+    assert expected.shape == (4,)
+    chain = np.stack([x, x], axis=1)
+    np.testing.assert_allclose(
+        isotonic_regression(y, chain, weight, decreasing), expected
+    )
+    stacked = isotonic_regression(y, chain, [weight, [1, 1, 1, 1]], decreasing)
+    np.testing.assert_allclose(stacked[0], expected)
+
+
+def test_zero_weight_covariate_in_a_partial_order():
+    # The rows without weight, (0, 0), (1, 1) and (2, 0), take the lowest fitted value
+    # if they are above no fitted row and the highest one below them otherwise.
+    X = [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 2], [2, 2]]
+    y = [9, 1, 2, -9, 9, 5, 9]
+    weight = [0, 1, 1, 0, 0, 1, 0]
+    np.testing.assert_array_equal(isotonic_regression(y, X, weight), [1, 1, 2, 2, 2, 5])
+    np.testing.assert_array_equal(
+        isotonic_regression(np.negative(y), X, weight, decreasing=True),
+        [-1, -1, -2, -2, -2, -5],
+    )
