@@ -139,6 +139,68 @@ fn zero_weight_inert_total_order_all_pipelines() {
     }
 }
 
+/// A positive weight that rounds to 0.0f32 counts as zero in every total-order pipeline:
+/// the observation adds no threshold and no covariate, and with nothing else left the fit
+/// is empty.
+#[test]
+fn weight_below_f32_range_equals_zero_weight_all_pipelines() {
+    // Covariates, responses, event indicators and the rows with the light weight.
+    type Data<'a> = (&'a [f64], &'a [f64], &'a [bool], &'a [usize]);
+    let datasets: [Data; 4] = [
+        (
+            &[1.0, 2.0, 3.0, 4.0],
+            &[2.0, 1.0, 3.0, 2.5],
+            &[true, true, true, false],
+            &[1],
+        ),
+        (
+            &[1.0, 2.0, 3.0, 4.0],
+            &[1.0, 2.0, 3.0, 4.0],
+            &[true, true, false, true],
+            &[1],
+        ),
+        // Without the first row, the last one is censored before the first event.
+        (
+            &[2.0, 1.0, 1.0, 2.0, 1.0],
+            &[1.0, 2.0, 3.0, 4.0, 1.5],
+            &[true, true, true, false, false],
+            &[0, 3],
+        ),
+        (
+            &[1.0, 2.0, 3.0, 4.0],
+            &[2.0, 1.0, 3.0, 2.5],
+            &[true, false, true, true],
+            &[0, 1, 2, 3],
+        ),
+    ];
+    for (index, (x, y, observed, light)) in datasets.into_iter().enumerate() {
+        for observed in [None, Some(observed)] {
+            for order in [
+                StochasticOrder::StochasticDominance,
+                StochasticOrder::HazardRateOrder,
+            ] {
+                for decreasing in [false, true] {
+                    let run = |light_weight: f64| {
+                        // Unequal, as equal weights are replaced by ones and zeros before
+                        let mut w: Vec<_> = (0..x.len()).map(|i| [1.0, 2.0][i % 2]).collect();
+                        for &i in light {
+                            w[i] = light_weight;
+                        }
+                        fit_total(x, y, observed, &w, order, decreasing)
+                    };
+                    let with_zero = run(0.0);
+                    assert_fits_identical(
+                        &with_zero,
+                        &run(1e-50),
+                        &format!("data {index}, {observed:?}, decreasing={decreasing}"),
+                    );
+                    assert_eq!(with_zero.covariates.is_empty(), light.len() == x.len());
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn all_zero_weights_yield_empty_fit() {
     for (order_label, order) in [

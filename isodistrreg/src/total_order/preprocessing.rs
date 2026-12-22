@@ -5,6 +5,16 @@ use crate::structures::Observation;
 use crate::total_order::structures::{AlgorithmContext, CensoredContext, CovariateStatistic};
 use itertools::{Itertools, izip};
 
+/// Whether an observation of this weight takes part in a total-order fit.
+///
+/// The kernels work with f32 weights, so a positive weight that rounds to 0.0f32 is no
+/// weight at all (see the `fit()` weight contract). Preprocessing tests each observation
+/// before it aggregates anything: a sum over observations that pass is at least as large as
+/// each of them, so no aggregated weight can round to zero.
+pub(crate) fn has_mass<W: Float>(weight: W) -> bool {
+    weight.to_f32().unwrap() > 0.0
+}
+
 pub fn preprocess_uncensored<X: Float, Y: Float, W: Float>(
     x: &[X],
     y: &[Y],
@@ -73,8 +83,8 @@ fn close_covariate<X>(
 /// observations dropped, the returned context is empty (the empty fit).
 ///
 /// Weights are narrowed to f32 here (see the `fit()` weight contract); positive weights
-/// that narrow to 0.0f32 are dropped like zero weights ([`commit_observation`]), with the
-/// covariate grid and threshold grid matching the post-drop subsample exactly.
+/// that narrow to 0.0f32 are dropped like zero weights ([`has_mass`]), with the covariate
+/// grid and threshold grid matching the post-drop subsample exactly.
 pub fn preprocess<X: Float, Y: Float, S: Ord, W: Float, F: Fn(usize) -> S>(
     x: &[X],
     y: &[Y],
@@ -91,9 +101,7 @@ pub fn preprocess<X: Float, Y: Float, S: Ord, W: Float, F: Fn(usize) -> S>(
     // arbitrary. `observed` is evaluated once per row at pack time (it is a pure
     // function of the original index, which filtering does not disturb).
     //
-    // Zero-weight observations are dropped while packing, before they are even
-    // compared. `validate` has rejected negative and non-finite weights, so `> 0` is
-    // exactly "nonzero" here.
+    // Observations without mass are dropped while packing, before they are even compared.
     struct Item<X, Y, S, W> {
         x: X,
         y: Y,
@@ -109,7 +117,7 @@ pub fn preprocess<X: Float, Y: Float, S: Ord, W: Float, F: Fn(usize) -> S>(
     // the PAVA batching depends on.
     let mut items: Vec<Item<X, Y, S, W>> = izip!(x, y, weight)
         .enumerate()
-        .filter(|&(_, (_, _, &weight))| weight > W::zero())
+        .filter(|&(_, (_, _, &weight))| has_mass(weight))
         .map(|(index, (&x, &y, &weight))| Item {
             x: x + X::zero(),
             y: y + Y::zero(),
@@ -286,10 +294,9 @@ pub fn preprocess_censored<X: Float, Y: Float, W: Float>(
         // comparator either way, both unstable — order among fully-tied keys remains
         // arbitrary.
         //
-        // Zero-weight observations are dropped before anything is aggregated (or even
+        // Observations without mass are dropped before anything is aggregated (or even
         // sorted): they carry no statistical information, create no thresholds, and the
-        // kernels rely on every weight in the context being positive. `validate` has
-        // rejected negative and non-finite weights, so `> 0` is exactly "nonzero".
+        // kernels rely on every weight in the context being positive.
         struct Item<X, Y, W> {
             y: Y,
             x: X,
@@ -301,7 +308,7 @@ pub fn preprocess_censored<X: Float, Y: Float, W: Float>(
         // merged threshold's events end up not ascending in covariate and duplicate
         // covariates escape deduplication — contracts the batched PAVA updates rely on.
         let mut items: Vec<Item<X, Y, W>> = izip!(x, y, observed, weights)
-            .filter(|&(_, _, _, &weight)| weight > W::zero())
+            .filter(|&(_, _, _, &weight)| has_mass(weight))
             .map(|(&x, &y, &observed, &weight)| Item {
                 y: y + Y::zero(),
                 x: x + X::zero(),

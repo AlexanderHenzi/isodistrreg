@@ -5,7 +5,7 @@ use crate::preprocessing::validate;
 use crate::routines::transpose;
 use crate::structures::{Increasing, Observation, StochasticOrder};
 use crate::total_order::prediction::{CovariateSearch, GridPredictorState, Interpolation};
-use crate::total_order::preprocessing::{preprocess_censored, preprocess_uncensored};
+use crate::total_order::preprocessing::{has_mass, preprocess_censored, preprocess_uncensored};
 use crate::total_order::weight_noise_floor;
 use crate::total_order::{hazard_rate_order, stochastic_dominance};
 use crate::{Decreasing, IntoCdfIterator, IsotonicDistributionalRegressionFit, ProgressTracker};
@@ -81,7 +81,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                 if indicators
                     .iter()
                     .zip(weights_to_use)
-                    .any(|(&b, &w)| !b && w > W::zero()) =>
+                    .any(|(&b, &w)| !b && has_mass(w)) =>
             {
                 let fit_increasing = |covariates: &[X]| -> Result<AlgorithmOutput<X, Y>, Error> {
                     let context =
