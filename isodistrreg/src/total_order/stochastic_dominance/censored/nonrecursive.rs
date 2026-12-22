@@ -6,8 +6,37 @@ use itertools::{izip, multiunzip};
 use rayon::prelude::*;
 use std::cmp::Ordering;
 
+/// Run `f` on a thread pool that exists only for this call.
+///
+/// The worker threads of rayon's global pool do not survive a `fork`, while the child process
+/// inherits the pool as initialized: a parallel call there would wait for them forever if the
+/// parent has made one before.
+#[cfg(feature = "parallel")]
+fn in_own_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+    rayon::ThreadPoolBuilder::new()
+        .build()
+        .expect("failed to build rayon thread pool")
+        .install(f)
+}
+
 /// Assume all unique, no duplicates
 pub fn algorithm(
+    x: &[f64],
+    y: &[f64],
+    observed: &[bool],
+    weight: &[f64],
+) -> Result<((usize, usize), Vec<f64>), Error> {
+    #[cfg(feature = "parallel")]
+    {
+        in_own_pool(|| algorithm_inner(x, y, observed, weight))
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        algorithm_inner(x, y, observed, weight)
+    }
+}
+
+fn algorithm_inner(
     x: &[f64],
     y: &[f64],
     observed: &[bool],
@@ -344,7 +373,7 @@ pub fn algorithm_single<D: Direction, EM: ExecutionMode>(
 
     #[cfg(feature = "parallel")]
     let survival_rs: Vec<Vec<_>> = if EM::PARALLEL {
-        (0..n).into_par_iter().map(compute_survival_row).collect()
+        in_own_pool(|| (0..n).into_par_iter().map(compute_survival_row).collect())
     } else {
         (0..n).map(compute_survival_row).collect()
     };
