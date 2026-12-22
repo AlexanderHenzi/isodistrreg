@@ -79,3 +79,13 @@ test_that("crps handles infinite observations and grid points", {
   }
   expect_equal(crps(bag(c(-Inf, 1:4, Inf)), 2), crps(bag(1:4), 2))
 })
+
+test_that("plot passes do.points on to plot.stepfun", {
+  pred <- predict(
+    idr(c(2, 1, 4, 3), data.frame(x = as.double(1:4)), progress = FALSE)
+  )
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  expect_silent(plot(pred))
+  expect_silent(plot(pred, do.points = TRUE, pch = 3))
+})

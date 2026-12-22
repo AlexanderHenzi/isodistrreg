@@ -689,6 +689,7 @@ pit.data.frame <- function(predictions,
 #' @param main main title.
 #' @param xlab label for x axis.
 #' @param ylab label for y axis.
+#' @param do.points whether to draw points at the jumps of the predictive CDF.
 #' @param ... further arguments to \code{\link{plot.stepfun}} or
 #'   \code{\link{plot}}.
 #'
@@ -723,6 +724,7 @@ plot.idr <- function(x,
                      xlab = "Threshold",
                      ylab = "CDF",
                      main = "IDR predictive CDF",
+                     do.points = FALSE,
                      ...) {
   if (!is.numeric(index) || length(index) != 1 || is.na(index) ||
         index < 1 || index > nrow(x$cdf)) {
@@ -734,7 +736,7 @@ plot.idr <- function(x,
     stepfun(x = x$points, y = c(0, cdf)),
     xlab = xlab,
     ylab = ylab,
-    do.points = FALSE,
+    do.points = do.points,
     col = col.cdf,
     lty = lty.cdf,
     main = main,

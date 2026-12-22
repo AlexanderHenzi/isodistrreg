@@ -12,6 +12,7 @@
   xlab = "Threshold",
   ylab = "CDF",
   main = "IDR predictive CDF",
+  do.points = FALSE,
   ...
 )
 }
@@ -31,6 +32,8 @@ desired.}
 \item{ylab}{label for y axis.}
 
 \item{main}{main title.}
+
+\item{do.points}{whether to draw points at the jumps of the predictive CDF.}
 
 \item{...}{further arguments to \code{\link{plot.stepfun}} or
 \code{\link{plot}}.}
