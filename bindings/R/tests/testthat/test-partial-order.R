@@ -284,3 +284,38 @@ test_that("multivariate SD edge cases are valid", {
   diffs <- t(apply(preds$cdf, 1, diff))
   expect_true(all(diffs >= 0))
 })
+
+test_that("orders are applied to covariates without column names", {
+  y <- as.double(1:5)
+  X <- data.frame(
+    a = c(1, 4, 2, 6, 3),
+    b = c(5, 3, 2, 1, 7),
+    c = c(2, 9, 4, 3, 1)
+  )
+  bag <- function(X, ...) {
+    idrbag(y, X, b = 3, p = 0.7, seed = 1, progress = FALSE, ...)$cdf
+  }
+  for (order in c("sd", "icx")) {
+    orders <- setNames(1, order)
+    named <- idr(y, X, orders = orders, progress = FALSE)
+    unnamed <- idr(y, unname(X), orders = orders, progress = FALSE)
+    expect_equal(unnamed$cdf, named$cdf)
+    expect_equal(bag(unname(X), orders = orders), bag(X, orders = orders))
+  }
+
+  orders <- c(icx = 1, comp = 2)
+  groups <- c(2, 1, 1)
+  named <- idr(
+    y, X,
+    groups = setNames(groups, names(X)), orders = orders, progress = FALSE
+  )
+  unnamed <- idr(
+    y, unname(X),
+    groups = groups, orders = orders, progress = FALSE
+  )
+  expect_equal(unnamed$cdf, named$cdf)
+  expect_error(
+    idr(y, unname(X), groups = 1, progress = FALSE),
+    "one entry for each variable"
+  )
+})

@@ -31,7 +31,8 @@ imbalance (as a rule of thumb, no weight below ~1e-7 of the total weight).}
 \item{groups}{named vector of length \code{ncol(X)} denoting groups of
 variables that are to be ordered with the same order (see 'Details'). Only
 relevant if \code{X} contains more than one variable. The same names as in
-\code{X} should be used.}
+\code{X} should be used. If \code{X} has no column names, the vector must
+not have names either, and its entries refer to the columns in order.}
 
 \item{orders}{named vector giving for each group in \code{groups} the order
 that will be applied to this group. Only relevant if \code{X} contains more

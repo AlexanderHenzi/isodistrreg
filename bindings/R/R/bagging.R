@@ -149,23 +149,13 @@ idrbag <- function(y,
     seed <- as.double(sample.int(.Machine$integer.max, 1))
   }
 
-  # Pack the column indices into the orders list
-  order_group <- list()
-  for (i in seq_along(inputs$orders)) {
-    order_kind <- names(inputs$orders)[i]
-    group_id <- inputs$orders[[i]]
-    members <- which(inputs$groups == group_id)
-    indices <- match(names(members), names(inputs$X))
-    order_group <- append(order_group, setNames(list(indices), order_kind))
-  }
-
   # Call the Rust function
   external_ptr <- IDR$fit(
     y              = inputs$y,
     X              = inputs$X_formatted,
     y_observed     = inputs$y_observed,
     sample_weight  = inputs$weights,
-    x_order        = order_group,
+    x_order        = inputs$x_order,
     y_order        = inputs$stoch,
     decreasing     = inputs$decreasing,
     subsamples     = b,

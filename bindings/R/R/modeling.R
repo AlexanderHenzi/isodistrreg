@@ -24,7 +24,8 @@
 #' @param groups named vector of length \code{ncol(X)} denoting groups of
 #'   variables that are to be ordered with the same order (see 'Details'). Only
 #'   relevant if \code{X} contains more than one variable. The same names as in
-#'   \code{X} should be used.
+#'   \code{X} should be used. If \code{X} has no column names, the vector must
+#'   not have names either, and its entries refer to the columns in order.
 #' @param orders named vector giving for each group in \code{groups} the order
 #'   that will be applied to this group. Only relevant if \code{X} contains more
 #'   than one variable. The names of \code{orders} give the order, the entries
@@ -190,23 +191,13 @@ idr <- function(y,
     progress
   )
 
-  # Pack the column indices into the orders list
-  order_group <- list()
-  for (i in seq_along(inputs$orders)) {
-    order_kind <- names(inputs$orders)[i]
-    group_id <- inputs$orders[[i]]
-    members <- which(inputs$groups == group_id)
-    indices <- match(names(members), names(inputs$X))
-    order_group <- append(order_group, setNames(list(indices), order_kind))
-  }
-
   # Call the Rust function
   external_ptr <- IDR$fit(
     y              = inputs$y,
     X              = inputs$X_formatted,
     y_observed     = inputs$y_observed,
     sample_weight  = inputs$weights,
-    x_order        = order_group,
+    x_order        = inputs$x_order,
     y_order        = inputs$stoch,
     decreasing     = inputs$decreasing,
     subsamples     = NULL,
@@ -339,9 +330,18 @@ validate <- function(y,
   if (!all(names(groups) %in% colnames(X))) {
     stop("'groups' contains variable names that are not in 'X'")
   }
+  if (length(groups) != ncol(X)) {
+    stop("'groups' must have one entry for each variable in 'X'")
+  }
   if (!setequal(unname(orders), unname(groups))) {
     stop("different group labels in 'groups' and 'orders'")
   }
+  # The column indices of each group, by name, or by position if neither 'X' nor
+  # 'groups' has names.
+  x_order <- lapply(orders, function(group) {
+    members <- which(groups == group)
+    if (is.null(names(groups))) members else match(names(members), colnames(X))
+  })
 
   if (!identical(stoch, "sd") && !identical(stoch, "hazard")) {
     stop("only 'sd' or 'hazard' allowed as stochastic order constraints")
@@ -420,6 +420,7 @@ validate <- function(y,
     decreasing = decreasing,
     groups = groups,
     orders = orders,
+    x_order = x_order,
     stoch = stoch,
     progress = progress,
     pars = pars,
