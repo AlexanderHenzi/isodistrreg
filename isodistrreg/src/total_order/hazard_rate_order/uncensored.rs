@@ -1,6 +1,7 @@
 use crate::progress::ProgressTracker;
 use crate::routines::empirical_cdf;
 use crate::structures::{Decreasing, Direction, Increasing};
+use crate::total_order::hazard_rate_order::routines::remaining_weights;
 use crate::total_order::routines::pool_partitions_from_right_zero_weight_blocks;
 use crate::total_order::structures::{AlgorithmContext, WeightedPartition};
 use std::iter::{repeat, repeat_n};
@@ -76,16 +77,11 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     let mut cdfs = Vec::with_capacity(unique_responses.len() * n_covariate);
     let mut partitions: Vec<WeightedPartition> = Vec::with_capacity(n_covariate);
 
+    // The share of each covariate group's mass that is left. It is exactly 0 from the
+    // group's last observation on and positive before, which decides group death without any
+    // f32-noise-floor comparison.
     let mut estimators = vec![1.0; n_covariate];
-    // Exact death bookkeeping: a covariate group's mass is exhausted exactly when its
-    // last observation is consumed. Counting observations decides that without any
-    // f32-noise-floor comparison, and lets us snap the group's estimator to exactly
-    // 0.0 at that moment (the running `estimators` subtraction would otherwise leave
-    // round-off drift around zero).
-    let mut remaining_observations = vec![0_usize; n_covariate];
-    for observation in observations.iter() {
-        remaining_observations[observation.x] += 1;
-    }
+    let (remaining_weights, total_weights) = remaining_weights(observations, n_covariate);
 
     let mut data_index = 0;
     let mut zero_count = 0;
@@ -95,13 +91,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     let mut survival: Vec<_> = {
         // Compute hazard rates in a sparse way
         let first_observation = &observations[data_index];
-        estimators[first_observation.x] -=
-            first_observation.weight / covariate_statistics[first_observation.x].weight;
-        remaining_observations[first_observation.x] -= 1;
-        if remaining_observations[first_observation.x] == 0 {
-            // Mass exhausted: the remaining share is exactly 0, not f32 drift.
-            estimators[first_observation.x] = 0.0;
-        }
+        estimators[first_observation.x] =
+            remaining_weights[data_index] / total_weights[first_observation.x];
         let total_weight = covariate_statistics[..=first_observation.x]
             .iter()
             .map(|cs| cs.weight)
@@ -117,13 +108,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
             let previous = &observations[data_index - 1];
             let observation = &observations[data_index];
 
-            estimators[observation.x] -=
-                observation.weight / covariate_statistics[observation.x].weight;
-            remaining_observations[observation.x] -= 1;
-            if remaining_observations[observation.x] == 0 {
-                // Mass exhausted: the remaining share is exactly 0, not f32 drift.
-                estimators[observation.x] = 0.0;
-            }
+            estimators[observation.x] =
+                remaining_weights[data_index] / total_weights[observation.x];
             let total_weight = covariate_statistics[(previous.x + 1)..=observation.x]
                 .iter()
                 .map(|cs| cs.weight)
@@ -141,9 +127,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         // Pin every leading group whose observations are all consumed: a leading dead
         // group always forms its own partition at value exactly 1 — a partition that
         // spans further covariates includes alive zero-consumed mass and so sits
-        // strictly below 1, and equal-valued partitions are never pooled. The
-        // observation count makes this exact; no epsilon comparison on pooled values.
-        while zero_count < n_covariate && remaining_observations[zero_count] == 0 {
+        // strictly below 1, and equal-valued partitions are never pooled.
+        while zero_count < n_covariate && estimators[zero_count] == 0.0 {
             zero_count += 1;
         }
 
@@ -170,15 +155,12 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         // Update zero count
         while observations[data_index].y == threshold {
             let observation = &observations[data_index];
-            // The group at the cursor dies here exactly when this is its last
-            // observation — an exact count, no weight comparison against a noise floor.
-            if observation.x == zero_count && remaining_observations[observation.x] == 1 {
-                remaining_observations[observation.x] = 0;
-                // No need to update the weight total in the covariate static or estimator, they
-                // won't be used from now on
+            // The group at the cursor dies here exactly when this is its last observation.
+            if observation.x == zero_count && remaining_weights[data_index] == 0.0 {
+                // No need to update the estimator, it won't be used from now on
                 zero_count += 1;
                 // Skip groups whose observations were already exhausted earlier
-                while zero_count < n_covariate && remaining_observations[zero_count] == 0 {
+                while zero_count < n_covariate && estimators[zero_count] == 0.0 {
                     zero_count += 1;
                 }
 
@@ -193,14 +175,8 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         while observations[data_index].y == threshold {
             let observation = &observations[data_index];
 
-            estimators[observation.x] -=
-                observation.weight / covariate_statistics[observation.x].weight;
-            remaining_observations[observation.x] -= 1;
-            if remaining_observations[observation.x] == 0 {
-                // Mass exhausted: the remaining share is exactly 0, not f32 drift —
-                // this group dies at this threshold (it just isn't at the cursor).
-                estimators[observation.x] = 0.0;
-            }
+            estimators[observation.x] =
+                remaining_weights[data_index] / total_weights[observation.x];
 
             while i <= observation.x {
                 partitions.push(WeightedPartition {
@@ -396,5 +372,46 @@ mod test {
                 [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             ],
         );
+    }
+
+    /// The remaining share of a large group stays positive until its last observation, so
+    /// no CDF value exceeds 1 and no ratio divides by zero.
+    #[test]
+    fn test_large_groups_stay_in_bounds() {
+        let check = |x: &[f64], y: &[f64]| {
+            let context = preprocess_uncensored(x, y, &vec![1.0; x.len()]);
+            let cdfs = algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+            assert!(cdfs.iter().all(|v| (0.0..=1.0).contains(v)));
+        };
+        let y: Vec<_> = (0..40_000).map(|i| i as f64).collect();
+        let x: Vec<_> = (0..40_000).map(|i| (i % 2) as f64).collect();
+        check(&x, &y);
+
+        // A group that dies early next to a large one
+        let mut x = vec![0.0; 11_720];
+        let mut y = y[..11_720].to_vec();
+        x.push(1.0);
+        y.push(0.5);
+        check(&x, &y);
+    }
+
+    /// Two groups without overlap are never pooled: each has its own empirical CDF.
+    #[test]
+    fn test_large_groups_do_not_drift() {
+        let n = 50_000;
+        let x: Vec<_> = (0..2 * n).map(|i| (i / n) as f64).collect();
+        let y: Vec<_> = (0..2 * n).map(|i| i as f64).collect();
+        let context = preprocess_uncensored(&x, &y, &vec![1.0; 2 * n]);
+        let cdfs = algorithm::<Increasing, _, _>(&context, &crate::NoProgress);
+        for (i, row) in cdfs.as_chunks::<2>().0.iter().enumerate() {
+            for (group, &value) in row.iter().enumerate() {
+                let count = (i + 1).saturating_sub(group * n).min(n);
+                let expected = count as f64 / n as f64;
+                assert!(
+                    (f64::from(value) - expected).abs() < 1e-6,
+                    "threshold {i}, group {group}: {value} instead of {expected}",
+                );
+            }
+        }
     }
 }

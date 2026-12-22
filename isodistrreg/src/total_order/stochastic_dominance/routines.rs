@@ -41,8 +41,7 @@ pub(crate) fn debug_assert_last_rows_monotone(cdf: &[f32], n_covariate: usize) {
 /// consumed and total weight drift by ulps and cannot be trusted to land on exact 0.0/1.0.
 /// The integer observation counts are exact: a covariate range whose consumed count equals
 /// its total count is fully consumed, and its share is mathematically `total/total` — the
-/// same combinatorial-pinning idea as the censored `CompletionIndex` and the hazard-rate
-/// kernels' `remaining_observations`.
+/// same combinatorial-pinning idea as the censored `CompletionIndex`.
 pub struct ConsumedMass {
     /// Consumed f32 weight per covariate, range-queryable.
     pub weight: BITree<f32>,
