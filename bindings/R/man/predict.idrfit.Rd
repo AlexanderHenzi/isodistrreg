@@ -42,10 +42,11 @@ desired are already contained in the training dataset \code{X} for the fit,
 \code{predict.idrfit} returns the corresponding in-sample prediction.
 Otherwise monotonicity is used to derive upper and lower bounds for the
 predictive CDF, and the predictive CDF is a pointwise average of these
-bounds. For univariate IDR with a numeric covariate, the predictive CDF is
-computed by linear interpolation. Otherwise, or if
-\code{interpolation != "linear"}, midpoint interpolation is used, i.e.
-default weights of \code{0.5} for both the lower and the upper bound.
+bounds. For univariate IDR, the predictive CDF is computed by linear
+interpolation. This also holds for an ordered factor, whose levels are
+treated as the integers \code{1, 2, ...} and hence as equally spaced. For
+multivariate IDR, midpoint interpolation is used, i.e. weights of \code{0.5}
+for both the lower and the upper bound.
 
 If the lower and the upper bound on the predictive cdf are far apart (or
 trivial, i.e. constant 0 or constant 1), this indicates that the prediction

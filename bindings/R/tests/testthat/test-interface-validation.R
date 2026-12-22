@@ -25,6 +25,18 @@ test_that("ordered factor covariates are converted by level, not by label", {
   expect_equal(unname(pred$cdf), unname(fit$cdf))
 })
 
+test_that("a single ordered factor is interpolated linearly on its levels", {
+  levels <- c("a", "b", "c", "d")
+  X <- data.frame(f = factor(levels, levels = levels, ordered = TRUE))
+  fit <- idr(c(0, 1), X[c(1, 4), , drop = FALSE], progress = FALSE)
+  # CDF values are computed in single precision.
+  expect_equal(
+    predict(fit, X)$cdf[, 1],
+    c(1, 2 / 3, 1 / 3, 0),
+    tolerance = 1e-6
+  )
+})
+
 test_that("prediction inputs are validated", {
   fit <- idr(c(0, 0, 1, 1), data.frame(x = rep(1, 4)), progress = FALSE)
   pred <- predict(fit, data.frame(x = 1))
