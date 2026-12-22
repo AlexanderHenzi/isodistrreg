@@ -194,7 +194,7 @@ impl Config {
                 "specify the number of subsamples when specifying a subsample size",
             )),
             (None, None) if replace => Err(BadParam(
-                "can't sample with replacement if subsample_size not specified",
+                "specify the number of subsamples when sampling with replacement",
             )),
             // No (su)bagging
             (None, None) => Ok(Self::new(1, n, false, seed, n_jobs)),
@@ -1023,6 +1023,16 @@ mod test {
             .predict_grid(x.iter().copied(), agg.thresholds().iter().copied())
             .collect();
         assert_eq!(via_grid, via_cdf);
+    }
+
+    /// Sampling with replacement has a default size, so what is missing is the count.
+    #[test]
+    fn parse_replace_asks_for_subsample_count() {
+        let error = Config::parse(None, None, true, 10, None, 1).err().unwrap();
+        assert_eq!(
+            error.to_string(),
+            "specify the number of subsamples when sampling with replacement",
+        );
     }
 
     #[test]
