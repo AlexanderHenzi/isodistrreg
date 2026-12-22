@@ -302,7 +302,11 @@ pub fn algorithm_single<D: Direction, EM: ExecutionMode>(
 
     let n = from_covariate_index_to_data_index.len();
     assert_eq!(cumulative_weight.len(), n);
-    assert!(from_covariate_index_to_data_index.iter().all(|&i| i < n));
+    assert!(
+        from_covariate_index_to_data_index
+            .iter()
+            .all(|&i| i <= below_threshold.len())
+    );
 
     let compute_survival_row = |r: usize| {
         (r..n)
@@ -464,7 +468,7 @@ fn format_censored_single(
 
 #[cfg(test)]
 mod test {
-    use crate::structures::{Decreasing, Serial};
+    use crate::structures::{Decreasing, Parallel, Serial};
     use crate::total_order::stochastic_dominance::censored::nonrecursive::{
         algorithm, algorithm_single,
     };
@@ -517,6 +521,50 @@ mod test {
         for v in cdf {
             assert!((v - expected).abs() < 1e-9, "expected {expected}, got {v}");
         }
+    }
+
+    /// Tied covariates share one output value.
+    #[test]
+    fn test_single_tied_covariates() {
+        let run = |threshold, x: &[f64], y: &[f64], observed: &[bool]| {
+            let weight = vec![1.0; x.len()];
+            let serial = algorithm_single::<Decreasing, Serial>(threshold, x, y, observed, &weight);
+            let parallel =
+                algorithm_single::<Decreasing, Parallel>(threshold, x, y, observed, &weight);
+            assert_eq!(serial.as_ref().unwrap(), &parallel.unwrap());
+            serial.unwrap()
+        };
+        let assert_close = |cdf: Vec<f64>, expected: [f64; 2]| {
+            assert_eq!(cdf.len(), expected.len());
+            for (c, e) in cdf.iter().zip(expected) {
+                assert!((c - e).abs() < 1e-12, "{cdf:?} vs {expected:?}");
+            }
+        };
+        assert_close(
+            run(3.5, &[1.0, 1.0, 2.0], &[1.0, 2.0, 3.0], &[true; 3]),
+            [1.0, 1.0],
+        );
+        // Nothing of the last covariate lies at or below the threshold.
+        assert_close(
+            run(
+                2.5,
+                &[1.0, 1.0, 1.0, 2.0],
+                &[2.0, 1.0, 4.0, 3.0],
+                &[true; 4],
+            ),
+            [2.0 / 3.0, 0.0],
+        );
+        // Pooled over both covariates, with survival 4/5 * 2/3 * 1/2: the response censored
+        // at 2.0 leaves the risk set before the event at 3.0.
+        assert_close(
+            run(
+                4.0,
+                &[1.0, 1.0, 1.0, 1.0, 2.0],
+                &[1.0, 2.0, 3.0, 5.0, 4.0],
+                &[true, false, true, true, true],
+            ),
+            [11.0 / 15.0, 11.0 / 15.0],
+        );
     }
 
     #[test]
