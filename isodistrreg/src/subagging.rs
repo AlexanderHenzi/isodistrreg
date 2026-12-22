@@ -341,6 +341,9 @@ trait Member: IsotonicDistributionalRegressionFit {
         weight: Option<&[W]>,
         covariate_order: &Self::CovariateOrder,
     ) -> Result<usize, Error>;
+
+    /// Whether an observation of this weight takes part in the fit.
+    fn has_mass<W: crate::Float>(weight: W) -> bool;
 }
 
 impl<X: crate::Float, Y: crate::Float> Member for total_order::Fit<X, Y> {
@@ -352,6 +355,10 @@ impl<X: crate::Float, Y: crate::Float> Member for total_order::Fit<X, Y> {
         _covariate_order: &Self::CovariateOrder,
     ) -> Result<usize, Error> {
         validate(x.as_chunks::<1>().0, y, y_observed, weight)
+    }
+
+    fn has_mass<W: crate::Float>(weight: W) -> bool {
+        total_order::has_mass(weight)
     }
 }
 
@@ -365,6 +372,11 @@ impl<X: crate::Float, Y: crate::Float> Member for partial_order::Fit<X, Y> {
         covariate_order: &Self::CovariateOrder,
     ) -> Result<usize, Error> {
         partial_order::validate(x, y, y_observed, weight, covariate_order)
+    }
+
+    fn has_mass<W: crate::Float>(weight: W) -> bool {
+        // This solver computes in f64.
+        weight > W::zero()
     }
 }
 
@@ -542,11 +554,12 @@ macro_rules! impl_idr_fit_for {
                 // aggregate's covariate set and threshold grid must equal those of the
                 // positive-weight subsample (the inner fits already guarantee this for
                 // their own grids).
+                let has_mass = |i: usize| weight.is_none_or(|w| <$inner>::has_mass(w[i]));
                 let covariates = match weight {
                     None => unique_covariates(x, dimension),
-                    Some(w) => {
+                    Some(_) => {
                         let filtered: Vec<X> = (0..n)
-                            .filter(|&i| w[i] > W::zero())
+                            .filter(|&i| has_mass(i))
                             .flat_map(|i| x[i * dimension..(i + 1) * dimension].iter().copied())
                             .collect();
                         unique_covariates(&filtered, dimension)
@@ -554,7 +567,7 @@ macro_rules! impl_idr_fit_for {
                 };
 
                 let mut thresholds: Vec<Y> = (0..n)
-                    .filter(|&i| weight.is_none_or(|w| w[i] > W::zero()))
+                    .filter(|&i| has_mass(i))
                     .filter(|&i| y_observed.is_none_or(|o| o[i]))
                     .map(|i| y[i])
                     .collect();
@@ -1118,6 +1131,46 @@ mod test {
             let subagged = Config::parse(Some(3), None, false, n, Some(1), 1).unwrap();
             assert_eq!(message(n_x, n_y, dimension, subagged), expected);
         }
+    }
+
+    /// The total-order kernels drop weights that round to 0.0f32 and the partial-order
+    /// solver, which works in f64, keeps them. The aggregate grids follow the member fits.
+    #[test]
+    fn aggregate_grids_keep_the_weights_the_members_keep() {
+        for light in [0.0, 1e-50] {
+            for observed in [[true; 3], [true, true, false]] {
+                let fit = Fit::<total_order::Fit<f64, f64>>::fit::<f64>(
+                    &[1.0, 2.0, 3.0],
+                    &[2.0, 1.0, 3.0],
+                    Some(&observed),
+                    Some(&[1.0, light, 1.0]),
+                    Increasing,
+                    StochasticOrder::StochasticDominance,
+                    false,
+                    (Config::disable(3), Default::default()),
+                    &crate::NoProgress,
+                )
+                .unwrap();
+                assert_eq!(fit.covariates, fit.fits[0].covariates);
+                assert_eq!(fit.covariates, [1.0, 3.0]);
+                assert_eq!(fit.thresholds, fit.fits[0].thresholds);
+            }
+        }
+
+        let fit = Fit::<partial_order::Fit<f64, f64>>::fit::<f64>(
+            &[1.0, 1.0, 2.0, 2.0, 3.0, 3.0],
+            &[2.0, 1.0, 3.0],
+            None,
+            Some(&[1e-50; 3]),
+            CovariateGroups::empty(2),
+            StochasticOrder::StochasticDominance,
+            false,
+            (Config::disable(3), Default::default()),
+            &crate::NoProgress,
+        )
+        .unwrap();
+        assert_eq!(fit.thresholds, [1.0, 2.0, 3.0]);
+        assert_eq!(fit.covariates, [1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
     }
 
     #[test]
