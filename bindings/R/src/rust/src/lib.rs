@@ -642,6 +642,7 @@ fn plain_survival_isotonic_distributional_regression_threshold(
     #[extendr(default = "FALSE")] decreasing: bool,
     #[extendr(default = "FALSE")] parallel: bool,
 ) -> RColumn<f64> {
+    assert!(!threshold.is_nan(), "'threshold' must not be NaN");
     let observed = parse_observed(&y_observed);
     let result = match (decreasing, parallel) {
         (true, false) => total_order::stochastic_dominance::censored_nonrecursive_single::<

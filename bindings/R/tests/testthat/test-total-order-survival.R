@@ -23,3 +23,15 @@ test_that("survival functions reject event indicators other than 0 and 1", {
     )
   }
 })
+
+test_that("survival threshold functions reject a NaN threshold", {
+  x <- c(1, 2, 3, 4)
+  y <- c(2, 1, 4, 3)
+  y_observed <- rep(1L, 4)
+  w <- rep(1, 4)
+  expect_error(survival_threshold(NaN, x, y, y_observed, w), "'threshold'")
+  expect_error(
+    plain_survival_threshold(NaN, x, y, y_observed, w),
+    "'threshold'"
+  )
+})
