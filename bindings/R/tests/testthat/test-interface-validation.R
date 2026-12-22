@@ -172,3 +172,33 @@ test_that("infinite and too large counts are rejected with a clear message", {
     )
   }
 })
+
+test_that("sd and icx orders reject groups with ordered factors", {
+  y <- c(1, 2, 3)
+  X <- data.frame(
+    a = factor(c("lo", "hi", "mid"),
+      levels = c("lo", "mid", "hi"), ordered = TRUE
+    ),
+    b = c(1, 3, 2)
+  )
+  for (order in c("sd", "icx")) {
+    orders <- setNames(1, order)
+    expect_error(
+      idr(y, X, orders = orders, progress = FALSE),
+      "ordered factors"
+    )
+    expect_error(
+      idrbag(y, X, orders = orders, b = 2, p = 0.5, progress = FALSE),
+      "ordered factors"
+    )
+    # A single variable, or a factor alone in its group, is ordered as usual.
+    expect_s3_class(
+      idr(y, X["a"], orders = orders, progress = FALSE),
+      "idrfit"
+    )
+    alone <- idr(y, X,
+      groups = c(b = 2, a = 1), orders = c(orders, comp = 2), progress = FALSE
+    )
+    expect_equal(alone$cdf, idr(y, X, progress = FALSE)$cdf)
+  }
+})

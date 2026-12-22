@@ -43,7 +43,8 @@ give the group labels. Available options: \code{"comp"} for componentwise
 order, \code{"sd"} for stochastic dominance, \code{"icx"} for increasing
 convex order (see 'Details). Default is \code{"comp"} for all variables.
 The \code{"sd"} and \code{"icx"} orders can only be used with numeric
-variables, but not with ordered factors.}
+variables, but not with ordered factors (unless the factor is the only
+variable in its group, where all orders are the same).}
 
 \item{stoch}{stochastic order constraint used for estimation. Default is
 \code{"sd"} for first order stochastic dominance. Use \code{"hazard"} for

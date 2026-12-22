@@ -33,7 +33,8 @@
 #'   order, \code{"sd"} for stochastic dominance, \code{"icx"} for increasing
 #'   convex order (see 'Details). Default is \code{"comp"} for all variables.
 #'   The \code{"sd"} and \code{"icx"} orders can only be used with numeric
-#'   variables, but not with ordered factors.
+#'   variables, but not with ordered factors (unless the factor is the only
+#'   variable in its group, where all orders are the same).
 #' @param stoch stochastic order constraint used for estimation. Default is
 #'   \code{"sd"} for first order stochastic dominance. Use \code{"hazard"} for
 #'   hazard rate order (experimental).
@@ -342,6 +343,13 @@ validate <- function(y,
     members <- which(groups == group)
     if (is.null(names(groups))) members else match(names(members), colnames(X))
   })
+  # These orders pool the values of a group, which is meaningless for the levels
+  # of factors. In a group of one variable all orders coincide.
+  for (members in x_order[names(x_order) != "comp"]) {
+    if (length(members) > 1 && any(vapply(X[members], is.ordered, NA))) {
+      stop("groups with ordered factors can only have the 'comp' order")
+    }
+  }
 
   if (!identical(stoch, "sd") && !identical(stoch, "hazard")) {
     stop("only 'sd' or 'hazard' allowed as stochastic order constraints")
