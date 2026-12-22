@@ -1431,10 +1431,10 @@ fn finalize<T: numpy::Element>(
     result: Result<Array<T, IxDyn>, Error>,
     py: Python,
 ) -> PyResult<Bound<PyArrayDyn<T>>> {
-    match result {
-        Ok(array) => Ok(array.into_pyarray(py)),
-        Err(e) => Err(PyValueError::new_err(e.to_string())),
-    }
+    let array = result.map_err(|e| PyValueError::new_err(e.to_string()))?;
+    // `cdf` adds an axis to those of its input.
+    ensure_supported_ndim("the result", array.ndim())?;
+    Ok(array.into_pyarray(py))
 }
 
 fn broadcast(covariate: &[usize], other: &[usize]) -> Result<Vec<usize>, Error> {
@@ -2284,6 +2284,7 @@ where
             // The cast would drop the imaginary parts, with no more than a warning.
             return Err(PyTypeError::new_err("complex numbers are not supported"));
         }
+        ensure_supported_ndim("the array", array.ndim())?;
         if let Some(expected) = D::NDIM
             && array.ndim() != expected
         {
@@ -2299,6 +2300,16 @@ where
         let array = asarray(&array, Some(T::get_dtype(ob.py())))?;
         Ok(Self(readonly_aligned(&array.extract()?)?))
     }
+}
+
+/// Reject arrays that rust-numpy panics on: it supports 32 dimensions, NumPy 2 allows 64.
+fn ensure_supported_ndim(what: &str, ndim: usize) -> PyResult<()> {
+    if ndim > 32 {
+        return Err(PyValueError::new_err(format!(
+            "at most 32 dimensions are supported, but {what} has {ndim}"
+        )));
+    }
+    Ok(())
 }
 
 /// Compute the NumPy-style broadcast shape of several shapes.

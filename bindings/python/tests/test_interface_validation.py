@@ -372,6 +372,25 @@ class TestMaskedArrays:
         )
 
 
+class TestManyDimensions:
+    # NumPy 2 allows 64 axes, rust-numpy 32.
+    def test_too_many_input_axes_are_rejected(self, fit):
+        assert fit.predict(np.ones((1,) * 32)).shape == (1,) * 32
+        with pytest.raises(ValueError, match="at most 32 dimensions"):
+            fit.predict(np.ones((1,) * 33))
+        with pytest.raises(ValueError, match="at most 32 dimensions"):
+            isotonic_regression(np.ones((1,) * 33))
+        # These are searched for dates and durations first
+        with pytest.raises(ValueError, match="at most 32 dimensions"):
+            fit.predict(np.ones((1,) * 33, dtype=object))
+
+    def test_too_many_output_axes_are_rejected(self, fit):
+        # The CDF has an axis for the thresholds besides those of X.
+        assert fit.cdf(np.ones((1,) * 31)).shape == (1,) * 31 + (4,)
+        with pytest.raises(ValueError, match="at most 32 dimensions"):
+            fit.cdf(np.ones((1,) * 32))
+
+
 class TestSubsampleSizeDefaults:
     def _data(self):
         rng = np.random.default_rng(42)
