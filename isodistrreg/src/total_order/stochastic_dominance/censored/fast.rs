@@ -2,7 +2,7 @@ use crate::progress::{ProgressTracker, complete};
 use crate::routines::kaplan_meier;
 use crate::structures::{Direction, Observation};
 use crate::total_order;
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(target_arch = "x86_64")]
 use crate::total_order::stochastic_dominance::censored::propagate_bounds::{
     Avx2Kernel, Avx512Kernel,
 };
@@ -460,7 +460,7 @@ fn dispatch_generalized_pava<D: Direction, X: crate::Float, Y: crate::Float>(
     cdf: &mut Vec<f32>,
     progress: &dyn ProgressTracker,
 ) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(target_arch = "x86_64")]
     {
         if is_x86_feature_detected!("avx512f") {
             return generalized_pava::<D, Avx512Kernel, _, _>(
