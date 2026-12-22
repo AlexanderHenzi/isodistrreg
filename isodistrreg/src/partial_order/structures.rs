@@ -85,6 +85,13 @@ pub const DEFAULT_MAX_ITER: u32 = 10_000;
 /// so `eps_abs` bounds the residuals outright and `eps_rel` scales that bound by the size
 /// of the quantities being differenced. Loosening either trades accuracy for iterations.
 /// The penalty parameter and over-relaxation are tuned internally and are not exposed.
+///
+/// The tolerances bound these residuals, not the error in the CDFs. Under the stochastic
+/// dominance order the two are of similar size. Under the hazard rate order, constraints
+/// involve ratios of survivals, and a small residual allows for a larger error where a survival
+/// is small: with the default settings, CDF values can be off by a few 1e-3 in a fit that
+/// converged, and by a few 1e-2 if the weights are very unequal. Decrease both `eps_abs` and
+/// `eps_rel` for more accuracy, possibly with a larger `max_iter`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SolverSettings {
     /// Log per-threshold residuals to stderr.
