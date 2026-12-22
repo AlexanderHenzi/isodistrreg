@@ -479,6 +479,9 @@ crps.data.frame <- function(predictions, y) {
   if (anyNA(predictions)) {
     stop("'predictions' must not contain NAs")
   }
+  if (n == 0) {
+    return(numeric(0))
+  }
 
   x <- lapply(split(data.matrix(predictions), seq_len(n)), sort)
   m <- ncol(predictions)
@@ -644,6 +647,9 @@ pit.data.frame <- function(predictions,
   check_columns(predictions, "predictions")
   if (anyNA(predictions)) {
     stop("'predictions' must not contain NAs")
+  }
+  if (n == 0) {
+    return(numeric(0))
   }
 
   pit0 <- function(data, y) {

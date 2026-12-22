@@ -89,3 +89,11 @@ test_that("plot passes do.points on to plot.stepfun", {
   expect_silent(plot(pred))
   expect_silent(plot(pred, do.points = TRUE, pch = 3))
 })
+
+test_that("crps and pit return numeric(0) for data frames without rows", {
+  empty <- data.frame(a = 1, b = 2)[0, ]
+  expect_identical(crps(empty, numeric(0)), numeric(0))
+  expect_identical(crps(empty, 1), numeric(0))
+  expect_identical(pit(empty, numeric(0)), numeric(0))
+  expect_identical(pit(empty, numeric(0), randomize = FALSE), numeric(0))
+})
