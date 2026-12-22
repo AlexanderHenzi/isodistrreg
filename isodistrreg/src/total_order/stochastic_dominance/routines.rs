@@ -46,6 +46,10 @@ pub(crate) fn debug_assert_last_rows_monotone(cdf: &[f32], n_covariate: usize) {
 pub struct ConsumedMass {
     /// Consumed f32 weight per covariate, range-queryable.
     pub weight: BITree<f32>,
+    /// Consumed f32 weight per covariate, for the shares of single covariates. The quotient
+    /// with the covariate's weight is taken from the sum: adding up quotients would drift,
+    /// as the rounding of equal shares has the same sign every time.
+    weight_by_covariate: Vec<f32>,
     /// Consumed observation count per covariate, range-queryable.
     count: BITree<u32>,
     /// `cumulative_count[i]` = number of observations with covariate index `<= i`.
@@ -65,6 +69,7 @@ impl ConsumedMass {
         }
         Self {
             weight: BITree::new_zeros(n_covariate),
+            weight_by_covariate: vec![0.0; n_covariate],
             count: BITree::new_zeros(n_covariate),
             cumulative_count,
         }
@@ -72,6 +77,7 @@ impl ConsumedMass {
 
     fn consume(&mut self, x: usize, weight: f32) {
         self.weight.add_at(x, weight);
+        self.weight_by_covariate[x] += weight;
         self.count.add_at(x, 1);
     }
 
@@ -364,7 +370,7 @@ pub fn update_threshold<R, S, D: Direction>(
         consumed_share[covariate] = if consumed_weight.range_complete(covariate, covariate) {
             1.0
         } else {
-            consumed_share[covariate] + observation.weight / covariate_statistics[covariate].weight
+            consumed_weight.weight_by_covariate[covariate] / covariate_statistics[covariate].weight
         };
     }
 

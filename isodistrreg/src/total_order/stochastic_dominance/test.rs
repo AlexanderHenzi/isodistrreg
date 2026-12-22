@@ -427,3 +427,26 @@ fn tied_response_runs_mirror() {
     }
     eprintln!("tied_response_runs_mirror: worst |diff| = {worst:e}");
 }
+
+/// Large groups do not drift: with the responses alternating between two covariates, the
+/// second of them always first, both distributions pool to the overall empirical one at
+/// every threshold.
+#[test]
+fn test_large_groups_do_not_drift() {
+    fn check<D: crate::structures::Direction>(first: usize) {
+        let n = 100_000;
+        let x: Vec<_> = (0..n).map(|i| ((i + first) % 2) as f64).collect();
+        let y: Vec<_> = (0..n).map(|i| i as f64).collect();
+        let context = preprocess_uncensored(&x, &y, &vec![1.0; n]);
+        let cdfs = uncensored::<D, _, _>(&context, &crate::NoProgress);
+        for (i, row) in cdfs.as_chunks::<2>().0.iter().enumerate() {
+            let expected = (i + 1) as f64 / n as f64;
+            assert!(
+                row.iter().all(|&v| (f64::from(v) - expected).abs() < 1e-6),
+                "threshold {i}: {row:?} instead of {expected}",
+            );
+        }
+    }
+    check::<Increasing>(1);
+    check::<Decreasing>(0);
+}
