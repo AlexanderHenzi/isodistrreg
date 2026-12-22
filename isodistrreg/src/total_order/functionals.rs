@@ -493,8 +493,10 @@ pub fn algorithm_pre_sorted_global_kaplan_meier(
         let mut total_weight = slice.len();
         let mut subset: Vec<_> = slice.iter().filter(|o| o.y <= threshold).copied().collect();
 
+        // -0.0 and 0.0 are tied; the threshold filter leaves no NaN.
         subset.sort_unstable_by(|l, r| {
-            l.y.total_cmp(&r.y)
+            l.y.partial_cmp(&r.y)
+                .unwrap()
                 .then(l.observed.cmp(&r.observed).reverse())
         });
 
@@ -543,7 +545,8 @@ mod test {
     use crate::test::is_relative_eq_vec;
     use crate::total_order::functionals::{
         VarianceSelection, algorithm_definition, algorithm_pre_sorted,
-        algorithm_pre_sorted_global_variance, algorithm_pre_sorted_global_variance_with_trace,
+        algorithm_pre_sorted_global_kaplan_meier, algorithm_pre_sorted_global_variance,
+        algorithm_pre_sorted_global_variance_with_trace,
     };
     use approx::assert_relative_eq;
     use itertools::izip;
@@ -821,5 +824,15 @@ mod test {
             result,
             with_trace.value
         );
+    }
+
+    #[test]
+    fn test_global_kaplan_meier_signed_zeros_are_tied() {
+        for censored in [0.0, -0.0] {
+            assert_eq!(
+                algorithm_pre_sorted_global_kaplan_meier(0.0, &[censored, 0.0], &[false, true]),
+                0.5,
+            );
+        }
     }
 }

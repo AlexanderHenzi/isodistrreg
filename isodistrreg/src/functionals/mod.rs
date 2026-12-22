@@ -401,8 +401,11 @@ impl<T: Default + Sync + Send + TotalCmp> Functional for KaplanMeier<T> {
             })
             .collect();
 
+        // Not `total_cmp`, which orders -0.0 before 0.0: they are the same response, and at a
+        // tie the event comes first. The threshold filter leaves no NaN.
         subset.sort_unstable_by(|l, r| {
-            l.y.total_cmp(&r.y)
+            l.y.partial_cmp(&r.y)
+                .unwrap()
                 .then(l.observed.cmp(&r.observed).reverse())
         });
 
@@ -499,5 +502,24 @@ mod test {
             ),
             0.5,
         );
+    }
+
+    /// -0.0 and 0.0 are the same response, so an observation censored at -0.0 is still at
+    /// risk at an event at 0.0.
+    #[test]
+    fn kaplan_meier_signed_zeros_are_tied() {
+        for (event, censored) in [(0.0, 0.0), (0.0, -0.0), (-0.0, 0.0)] {
+            for threshold in [0.0, -0.0] {
+                assert_eq!(
+                    KaplanMeier::new(threshold).evaluate(
+                        [(1.0, censored, false), (1.0, event, true)]
+                            .into_iter()
+                            .map(Observation::from)
+                    ),
+                    0.5,
+                    "event at {event:?}, censored at {censored:?}",
+                );
+            }
+        }
     }
 }

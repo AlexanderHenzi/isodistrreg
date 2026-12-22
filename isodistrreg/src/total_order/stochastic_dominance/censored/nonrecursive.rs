@@ -348,8 +348,9 @@ pub fn algorithm_single<D: Direction, EM: ExecutionMode>(
                 };
 
                 let mut data_subset = Vec::from(&below_threshold[start_index..end_index]);
+                // -0.0 and 0.0 are tied; the threshold filter leaves no NaN.
                 data_subset.sort_unstable_by(|&(y_l, o_l, _), &(y_r, o_r, _)| {
-                    y_l.total_cmp(&y_r).then(o_l.cmp(&o_r).reverse())
+                    y_l.partial_cmp(&y_r).unwrap().then(o_l.cmp(&o_r).reverse())
                 });
                 let mut total_weight = if r > 0 {
                     cumulative_weight[s] - cumulative_weight[r - 1]
@@ -594,6 +595,30 @@ mod test {
             ),
             [11.0 / 15.0, 11.0 / 15.0],
         );
+    }
+
+    /// -0.0 and 0.0 are the same response: the observation censored at -0.0 is still at
+    /// risk at the event at 0.0.
+    #[test]
+    fn test_single_signed_zeros_are_tied() {
+        for censored in [0.0, -0.0] {
+            for x in [[1.0, 1.0], [1.0, 2.0], [2.0, 1.0]] {
+                let cdf = algorithm_single::<Decreasing, Serial>(
+                    0.0,
+                    &x,
+                    &[censored, 0.0],
+                    &[false, true],
+                    &[1.0; 2],
+                )
+                .unwrap();
+                let expected = match x {
+                    [1.0, 1.0] => vec![0.5],
+                    [1.0, 2.0] => vec![0.5, 0.5],
+                    _ => vec![1.0, 0.0],
+                };
+                assert_eq!(cdf, expected, "x = {x:?}, censored at {censored:?}");
+            }
+        }
     }
 
     #[test]
