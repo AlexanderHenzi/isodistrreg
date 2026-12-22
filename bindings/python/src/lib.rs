@@ -177,7 +177,7 @@ macro_rules! dispatch_dtype {
     };
 }
 
-/// Detect whether a NumPy array's dtype is f32 (otherwise treat as f64).
+/// Whether an array's dtype is f32, in either byte order (otherwise treat as f64).
 /// Used to pick the FitImpl variant at fit / from_cdfs time.
 #[derive(Copy, Clone, Debug)]
 enum InputDtype {
@@ -185,14 +185,13 @@ enum InputDtype {
     F64,
 }
 
-fn detect_input_dtype(arr: &Bound<'_, PyAny>) -> InputDtype {
-    if let Ok(untyped) = arr.cast::<PyUntypedArray>() {
-        let py = arr.py();
-        if untyped.dtype().is_equiv_to(&dtype::<f32>(py)) {
-            return InputDtype::F32;
-        }
+fn detect_input_dtype(array: &Bound<'_, PyUntypedArray>) -> InputDtype {
+    let dtype = array.dtype();
+    if dtype.kind() == b'f' && dtype.itemsize() == 4 {
+        InputDtype::F32
+    } else {
+        InputDtype::F64
     }
-    InputDtype::F64
 }
 
 /// Cast an f64 array down to the model's covariate precision. For X=f64 this is the
@@ -387,8 +386,8 @@ fn cdf_at_of<X: Float, Y: Float>(
 /// `IDR::from_cdfs` based on the user's detected covariate/threshold dtype combo.
 fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
     cdfs: AlignedArray2<f32>,
-    x: Bound<'_, PyAny>,
-    y: Bound<'_, PyAny>,
+    x: Bound<'_, PyUntypedArray>,
+    y: Bound<'_, PyUntypedArray>,
     global_cdf: Option<AlignedArray1<f32>>,
 ) -> PyResult<Fit<X, Y>> {
     let x: AlignedArrayDyn<X> = x.extract()?;
@@ -684,10 +683,10 @@ fn quantile_of<X: Float, Y: Float>(
 #[allow(clippy::too_many_arguments)]
 fn fit_typed<X: Float + Element, Y: Float + Element, W: Float + Element>(
     py: Python<'_>,
-    y: Bound<'_, PyAny>,
-    x: Bound<'_, PyAny>,
+    y: Bound<'_, PyUntypedArray>,
+    x: Bound<'_, PyUntypedArray>,
     y_observed: Option<AlignedArray1<bool>>,
-    sample_weight: Option<Bound<'_, PyAny>>,
+    sample_weight: Option<Bound<'_, PyUntypedArray>>,
     x_order: Option<Vec<(String, Vec<usize>)>>,
     response_order: StochasticOrder,
     decreasing: bool,
@@ -828,6 +827,9 @@ impl IDR {
             .as_ref()
             .map(extract_event_indicator)
             .transpose()?;
+        let y = to_ndarray(&y)?;
+        let X = to_ndarray(&X)?;
+        let sample_weight = sample_weight.as_ref().map(to_ndarray).transpose()?;
 
         // Pick the storage precision from the user's input dtypes. Each (X, Y) combo lands
         // in its own FitImpl variant — no internal f64-widening. Weights carry a separate
@@ -1303,6 +1305,8 @@ impl IDR {
         y: Bound<'_, PyAny>,
         global_cdf: Option<AlignedArray1<f32>>,
     ) -> PyResult<Self> {
+        let X = to_ndarray(&X)?;
+        let y = to_ndarray(&y)?;
         // Pick the storage precision from the user's input dtypes (same convention as `fit`).
         let covariate_dtype = detect_input_dtype(&X);
         let threshold_dtype = detect_input_dtype(&y);

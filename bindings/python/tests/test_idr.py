@@ -162,6 +162,28 @@ def test_fortran_ordered_X_is_read_by_rows():
     np.testing.assert_array_equal(rebuilt.X, X)
 
 
+@pytest.mark.parametrize("container", ["big-endian", "Series", "DataFrame"])
+def test_input_dtype_f32_is_recognised_in_any_container(container):
+    X = np.array([[0.1, 1.0], [0.2, 2.0], [0.3, 3.0]], dtype=np.float32)
+    y = np.array([0.1, 0.2, 0.3], dtype=np.float32)
+    if container == "big-endian":
+        X_in, x_in, y_in = X.astype(">f4"), y.astype(">f4"), y.astype(">f4")
+    else:
+        pd = pytest.importorskip("pandas")
+        X_in, x_in, y_in = pd.DataFrame(X), pd.Series(y), pd.Series(y)
+        if container == "DataFrame":
+            x_in = pd.DataFrame({"x": y})
+    expected = IDR(y, X)
+    from_cdfs = IDR.from_cdfs(expected.cdf(X), X_in, y_in)
+    for fit in (IDR(y_in, X_in), IDR(y_in, x_in), from_cdfs):
+        assert fit.X.dtype == np.float32
+        assert fit.thresholds.dtype == np.float32
+        # Widened to f64, the threshold would lie above 0.2 and miss the mass there.
+        assert fit.cdf_at(fit.X[-1:], 0.2) == expected.cdf_at(X[-1:], 0.2)
+        np.testing.assert_array_equal(fit.thresholds, y)
+    np.testing.assert_array_equal(from_cdfs.X, X)
+
+
 def test_input_dtype_survives_pickle():
     # Round-tripping through pickle preserves the dtype tag.
     import pickle
