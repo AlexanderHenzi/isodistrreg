@@ -227,3 +227,27 @@ def test_zero_weight_covariate_in_a_partial_order():
         isotonic_regression(np.negative(y), X, weight, decreasing=True),
         [-1, -1, -2, -2, -2, -5],
     )
+
+
+@pytest.mark.parametrize(
+    "y, order, expected_shape",
+    [
+        (np.empty(0), {}, (0,)),
+        (np.empty(0), {"X": np.empty(0)}, (0,)),
+        (np.empty(0), {"X": np.empty((0, 3))}, (0,)),
+        (np.empty(0), {"constraints": np.empty((0, 2), dtype=int)}, (0,)),
+        (np.empty((3, 0)), {}, (3, 0)),
+        (np.empty((3, 0)), {"X": np.empty(0)}, (3, 0)),
+        (np.empty((2, 0)), {"X": np.empty((0, 2))}, (2, 0)),
+        (np.empty((3, 0)), {"constraints": np.empty((0, 2), dtype=int)}, (3, 0)),
+    ],
+)
+def test_empty_input_gives_empty_output(y, order, expected_shape):
+    assert isotonic_regression(y, **order).shape == expected_shape
+
+
+@pytest.mark.parametrize("weight", [None, 2.0])
+@pytest.mark.parametrize("order", [{}, {"X": 1.0}, {"constraints": np.empty((0, 2))}])
+def test_scalars_are_a_single_observation(order, weight):
+    result = isotonic_regression(3.0, sample_weight=weight, **order)
+    np.testing.assert_array_equal(result, [3.0], strict=True)

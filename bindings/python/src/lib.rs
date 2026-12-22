@@ -1833,7 +1833,11 @@ fn isotonic_regression<'py>(
         ));
     }
 
-    let responses = y.as_array();
+    let mut responses = y.as_array();
+    if responses.ndim() == 0 {
+        // The regression runs over the last axis, so there has to be one.
+        responses.insert_axis_inplace(Axis(0));
+    }
     // The core kernels assume comparable responses and non-negative weights: NaN panics
     // in the pooling comparators, and a negative weight inside a positive-sum pool is
     // silently folded into the weighted mean.
@@ -2101,6 +2105,9 @@ fn isotonic_multidim_covariate<'py>(
     let without_last = c_shape.split_last().unwrap().1;
     let outer_shape =
         broadcast_shapes([without_last, y.shape(), weight.shape()]).ok_or_else(broadcast_err)?;
+    if outer_shape.last() == Some(&0) {
+        return Ok(ArrayD::zeros(IxDyn(&outer_shape)).into_pyarray(py));
+    }
 
     // Broadcast everything to at least 1-D outer space so `exact_chunks` has room for the
     // regression axes.
