@@ -2,8 +2,8 @@ use crossbeam_channel::RecvTimeoutError;
 use extendr_api::scalar::Rbool;
 use extendr_api::symbol::class_symbol;
 use extendr_api::{
-    Attributes, IntoRobj, List, Nullable, Operators, RColumn, RMatrix, Rinternals, Robj, extendr,
-    extendr_module,
+    Attributes, IntoRobj, Length, List, Nullable, Operators, RColumn, RMatrix, Rinternals, Robj,
+    extendr, extendr_module,
 };
 use isodistrreg::functionals::{ClippingWrapper, KaplanMeier};
 use isodistrreg::partial_order::{CovariateGroups, PredictionWorkspace};
@@ -482,6 +482,25 @@ fn isotonic_regression_impl(
     partition_iterator.collect()
 }
 
+/// Decode the event indicators of the exported survival functions.
+///
+/// Factors and 1/2 status codes also arrive as integers. Reading those as "positive means
+/// observed" would silently ignore the censoring, so only 0 and 1 are accepted (and NA is not).
+fn parse_observed(y_observed: &Robj) -> Vec<bool> {
+    y_observed
+        .as_integer_slice()
+        // The codes of a factor in which only the first level occurs are all 1.
+        .filter(|_| !y_observed.inherits("factor"))
+        .expect("'y_observed' must be an integer vector")
+        .iter()
+        .map(|&o| match o {
+            0 => false,
+            1 => true,
+            _ => panic!("'y_observed' must contain only 1 (observed) or 0 (censored)"),
+        })
+        .collect()
+}
+
 /// Compute an isotonic regression of a probability given by Kaplan-Meier estimators (= one
 /// threshold of S-IDR).
 ///
@@ -504,7 +523,7 @@ fn survival_isotonic_distributional_regression_threshold(
     threshold: f64,
     X: &[f64],
     y: &[f64],
-    y_observed: &[i32],
+    y_observed: Robj,
     weights: &[f64],
     #[extendr(default = "FALSE")] decreasing: bool,
 ) -> RColumn<f64> {
@@ -529,15 +548,11 @@ fn survival_isotonic_distributional_regression_threshold(
         weights.iter().all(|&w| w >= 0.0),
         "'weights' must be non-negative",
     );
-    assert!(
-        y_observed.iter().all(|&c| c != i32::MIN),
-        "'y_observed' must not contain NA",
-    );
 
     let data = izip!(
         X.iter().copied(),
         y.iter().copied(),
-        y_observed.iter().map(|&c| c > 0),
+        parse_observed(&y_observed),
         weights.iter().copied(),
     );
     let functional = ClippingWrapper::new(KaplanMeier::new(threshold));
@@ -581,10 +596,10 @@ fn survival_isotonic_distributional_regression_threshold(
 fn plain_survival_isotonic_distributional_regression(
     X: &[f64],
     y: &[f64],
-    y_observed: &[i32],
+    y_observed: Robj,
     weights: &[f64],
 ) -> RMatrix<f64> {
-    let observed: Vec<_> = y_observed.iter().map(|&c| c > 0).collect();
+    let observed = parse_observed(&y_observed);
     let ((n_covariate, n_threshold), result) =
         total_order::stochastic_dominance::censored_nonrecursive(X, y, &observed, weights)
             .unwrap_or_else(|e| panic!("invalid input: {e}"));
@@ -622,12 +637,12 @@ fn plain_survival_isotonic_distributional_regression_threshold(
     threshold: f64,
     X: &[f64],
     y: &[f64],
-    y_observed: &[i32],
+    y_observed: Robj,
     weights: &[f64],
     #[extendr(default = "FALSE")] decreasing: bool,
     #[extendr(default = "FALSE")] parallel: bool,
 ) -> RColumn<f64> {
-    let observed: Vec<_> = y_observed.iter().map(|&c| c > 0).collect();
+    let observed = parse_observed(&y_observed);
     let result = match (decreasing, parallel) {
         (true, false) => total_order::stochastic_dominance::censored_nonrecursive_single::<
             Decreasing,
