@@ -4,14 +4,14 @@ use crate::partial_order::prediction::Interpolation;
 use crate::partial_order::preprocessing::{
     preprocess_censored, preprocess_uncensored, unify_group_orders, validate,
 };
+use crate::partial_order::routines::{marginal_cdf, marginal_kaplan_meier};
 use crate::partial_order::{MAX_LOWER_SET_NODES, censored, uncensored};
-use crate::routines::{empirical_cdf, kaplan_meier, transpose};
-use crate::structures::{Observation, StochasticOrder};
+use crate::routines::transpose;
+use crate::structures::StochasticOrder;
 use crate::{
     CovariateInterpolator, Decreasing, Increasing, IntoCdfIterator,
     IsotonicDistributionalRegressionFit, ProgressTracker,
 };
-use itertools::Itertools;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -314,22 +314,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                 },
             };
             let covariates = mem::take(&mut algorithm_context.x);
-            let global_cdf = empirical_cdf(
-                algorithm_context
-                    .y
-                    .iter()
-                    .zip(algorithm_context.weight.iter())
-                    .chunk_by(|&(&response, _)| response)
-                    .into_iter()
-                    .map(|(response, group)| Observation::<(), Y, (), f32> {
-                        x: (),
-                        y: response,
-                        observed: (),
-                        // Sum in f64, narrow once at the end — keeps Wilkinson sum error in
-                        // f64 instead of accumulating per-term f32 roundoff.
-                        weight: group.into_iter().map(|(_, w)| *w).sum::<f64>() as f32,
-                    }),
-            );
+            let global_cdf = marginal_cdf(&algorithm_context.y, &algorithm_context.weight);
             let output = Self {
                 increasing: !decreasing,
                 cdfs: algo_result.cdfs,
@@ -396,13 +381,11 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                             algorithm_context.n_threshold(),
                             algorithm_context.n_covariate(),
                         );
-                        let global_cdf =
-                            kaplan_meier((0..algorithm_context.n()).map(|i| Observation {
-                                x: (),
-                                y: algorithm_context.y[i],
-                                observed: algorithm_context.y_observed[i],
-                                weight: algorithm_context.weight[i] as f32,
-                            }));
+                        let global_cdf = marginal_kaplan_meier(
+                            &algorithm_context.y,
+                            &algorithm_context.y_observed,
+                            &algorithm_context.weight,
+                        );
 
                         let output = Fit {
                             increasing: !decreasing,
@@ -1097,6 +1080,41 @@ mod test {
             &NoProgress,
         );
         assert!(matches!(result, Err(Error::NotImplemented(_))));
+    }
+
+    /// A common factor in the weights doesn't change the estimator, so it may not change the
+    /// marginal CDF either, also when the weights leave the range of f32.
+    #[test]
+    fn test_marginal_cdf_with_weights_outside_f32_range() {
+        let covariates = [0.0, 1.0, 1.0, 0.0, 0.5, 0.5];
+        let responses = [1.0, 2.0, 3.0];
+        let incomparable = [5.0, -5.0];
+        for (observed, expected) in [
+            (None, [1.0 / 3.0, 2.0 / 3.0, 1.0].as_slice()),
+            (Some([true, false, true]), &[1.0 / 3.0, 1.0]),
+            (Some([true, true, false]), &[1.0 / 3.0, 2.0 / 3.0]),
+        ] {
+            for weight in [1.0, 1e-50, 1e39] {
+                let fit = Fit::<f64, f64>::fit(
+                    &covariates,
+                    &responses,
+                    observed.as_ref().map(|observed| observed.as_slice()),
+                    Some(&[weight; 3]),
+                    CovariateGroups::empty(2),
+                    StochasticOrder::StochasticDominance,
+                    false,
+                    Config::default(),
+                    &NoProgress,
+                )
+                .unwrap();
+                let cdf: Vec<_> = fit.cdf(&incomparable).collect();
+                assert_eq!(cdf.len(), expected.len());
+                for (got, want) in cdf.iter().zip(expected) {
+                    assert!((got - want).abs() < 1e-6, "weight {weight:e}: {cdf:?}");
+                }
+                assert_eq!(fit.quantile(&incomparable, 0.2, false), 1.0);
+            }
+        }
     }
 
     /// `global_cdf` is the pooled Kaplan-Meier with one value per threshold —

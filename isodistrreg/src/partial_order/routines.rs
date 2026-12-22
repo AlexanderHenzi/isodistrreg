@@ -115,6 +115,50 @@ pub fn derive_transitive_reduction<X: PartialOrd>(
     edges
 }
 
+/// The empirical CDF at each unique value of the sorted responses `y`.
+///
+/// Weights are positive and stay in f64, only the shares of the total are narrowed. This way,
+/// weights don't need to be in the range of f32.
+pub fn marginal_cdf<Y: PartialEq>(y: &[Y], weight: &[f64]) -> Vec<f32> {
+    let mut total = 0.0;
+    let mut cumulative = Vec::new();
+    for i in 0..y.len() {
+        total += weight[i];
+        if i + 1 == y.len() || y[i + 1] != y[i] {
+            cumulative.push(total);
+        }
+    }
+    cumulative
+        .into_iter()
+        .map(|weight| (weight / total) as f32)
+        .collect()
+}
+
+/// The Kaplan-Meier estimate of the CDF at each unique value of the sorted responses `y`, where
+/// events come before censorings among equal responses.
+///
+/// See [`marginal_cdf`] about the weights.
+pub fn marginal_kaplan_meier<Y: PartialEq>(y: &[Y], observed: &[bool], weight: &[f64]) -> Vec<f32> {
+    // Summing from the back makes the survival exactly 0 if the last observation is an event,
+    // because then only its own weight is still at risk.
+    let mut at_risk = weight.to_vec();
+    for i in (1..at_risk.len()).rev() {
+        at_risk[i - 1] += at_risk[i];
+    }
+
+    let mut survival = 1.0;
+    let mut cdf = Vec::new();
+    for i in 0..y.len() {
+        if observed[i] {
+            survival *= 1.0 - weight[i] / at_risk[i];
+        }
+        if i + 1 == y.len() || y[i + 1] != y[i] {
+            cdf.push((1.0 - survival) as f32);
+        }
+    }
+    cdf
+}
+
 /// The lower set of `universe` that follows its lower set `current`, which may not be empty.
 ///
 /// Starting from `universe` itself, this steps through all of its lower sets and ends with the
