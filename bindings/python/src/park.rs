@@ -473,7 +473,12 @@ pub fn fit_park(
 
     let results: Vec<(usize, Option<Vec<f64>>)> = {
         if parallel {
-            (0..n_times).into_par_iter().map(process_tp).collect()
+            // A pool of its own: the workers of rayon's global pool do not survive a
+            // fork, and a forked child would wait for them forever.
+            let pool = rayon::ThreadPoolBuilder::new()
+                .build()
+                .expect("failed to build rayon thread pool");
+            pool.install(|| (0..n_times).into_par_iter().map(process_tp).collect())
         } else {
             (0..n_times).map(process_tp).collect()
         }
