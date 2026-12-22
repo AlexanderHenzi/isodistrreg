@@ -539,6 +539,22 @@ mod test {
         assert_eq!(context.x_weight, [3.0]);
     }
 
+    /// Contexts from the preprocessing are valid.
+    #[test]
+    fn uncensored_contexts_validate() {
+        let y = [1.0, 2.0, 3.0];
+        for (x, dimension) in [
+            (vec![0.0, 1.0, 2.0], 1),
+            (vec![0.0, 0.0, 1.0], 1),
+            (vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 2),
+            (vec![1.0, 1.0, 0.0, 1.0, 1.0, 1.0], 2),
+        ] {
+            let groups = CovariateGroups::empty(dimension);
+            preprocess_uncensored(&x, &y, &[1.0; 3], &groups).validate();
+            preprocess_uncensored(&x, &y, &[0.0; 3], &groups).validate();
+        }
+    }
+
     /// The sums that the debug assertions compare are taken in different orders, and their
     /// rounding errors grow with the weights.
     #[test]

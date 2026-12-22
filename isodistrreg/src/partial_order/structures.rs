@@ -699,10 +699,14 @@ impl<X: Float, Y: Float> UncensoredContext<X, Y> {
 
 impl<X: PartialOrd, Y: PartialOrd> UncensoredContext<X, Y> {
     pub fn validate(&self) {
-        assert_eq!(self.x.len(), self.n_covariate());
-        let covariate_dimension = self.x.len() / self.y.len();
-        assert!(self.x.chunks_exact(covariate_dimension).is_sorted());
-        assert_eq!(self.x_weight.len(), self.n_covariate());
+        if self.n_covariate() == 0 {
+            // Every observation had zero weight
+            assert!(self.x.is_empty());
+        } else {
+            let covariate_dimension = self.dimension();
+            assert_eq!(self.x.len(), self.n_covariate() * covariate_dimension);
+            assert!(self.x.chunks_exact(covariate_dimension).is_sorted());
+        }
 
         assert_eq!(self.y.len(), self.n());
         assert_eq!(self.weight.len(), self.n());
