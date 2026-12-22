@@ -1,3 +1,57 @@
+# isodistrreg (development version)
+
+* R: `crps()` is `Inf` for predictive CDFs that end below 1, as from censored
+  fits. It ignored the missing mass, which gave much too good scores.
+* R: `isotonic_regression()` with covariates returns one fit per observation in
+  input order, as documented, instead of one per distinct covariate.
+* R: `idrbag()` without a `seed` follows `set.seed()`, and sorts `grid` again.
+* Python: `solver_settings` for a univariate covariate are an error. They
+  switched to the multivariate solver without a warning.
+* Python: `IDR.from_cdfs()` needs the new arguments `decreasing` and `X_order`
+  to rebuild multivariate models with these settings.
+* Python: multivariate models pickled by earlier versions cannot be loaded.
+* Subagging only draws observations with positive weight, and fractional
+  subsample sizes refer to these. CDFs of uncensored data now end at 1.
+* Univariate fits with many observations per covariate value are more accurate.
+  Rounding errors added up to 0.01 for a million observations. Smaller errors
+  remain for unequal weights and for censored data.
+* Hazard-rate fits no longer panic or return values above 1 for large data or
+  very small survival probabilities. Multivariate ones could be off by 0.3 once
+  the survival of a covariate reached zero.
+* Fixed quantiles that were too large because a censored or hazard-rate CDF
+  decreased by a rounding error, or were in the wrong order between covariates.
+* Rounding no longer makes covariates incomparable under the `"icx"` order.
+* Censored multivariate fits with a few hundred covariates no longer overflow
+  the stack. More than 8192 distinct covariates are an error.
+* Fixed censored fits with very unequal weights, or weights that are zero in
+  single precision. In univariate fits, weights that sum to more than 1.7e38
+  are an error.
+* `convergence_fraction` is 1 instead of 0 for fits that need no iterations.
+* Python: masked values, dates and durations in lists, and data frames passed
+  for one-dimensional arguments are rejected. They were read as numbers.
+* Python: `isotonic_regression()` returns broadcast results in the right
+  positions, keeps multidimensional covariates of weight zero, supports zero
+  weights with `constraints`, empty input and scalars, and rejects infinite
+  responses and invalid `constraints`.
+* Python: models of a one-dimensional `X` with `X_order` take and return
+  one-dimensional covariates, no longer columns.
+* Python: `kaplan_meier()` ignores observations with weight zero, and treats
+  -0.0 as 0.0.
+* Python: `IsotonicDistributionalRegressor.score()` accepts structured
+  outcomes without censoring.
+* Python: `fit_park(parallel=True)` no longer hangs in forked processes, and
+  the progress bar works in Jupyter without ipywidgets.
+* R: the survival functions reject event indicators other than 0 and 1, such as
+  factors and 1/2 codes, which they misread.
+* R: `idr()` applies `orders` also if `X` has no column names, and rejects
+  integer64 columns, which it misread, and ordered factors in `"sd"` and
+  `"icx"` groups.
+* R: `crps()`, `pit()` and `qscore()` handle infinite and missing values.
+* R: unloading the package no longer crashes the session. Fits restored with
+  `readRDS()` can be printed.
+* R: `dindexm()` passes `weights` and `offset` on to the index model, and
+  `plot()` for predictions has a `do.points` argument.
+
 # isodistrreg 0.6.2
 
 * Python: fixed wrong multivariate fits when `X` is Fortran-ordered, as
