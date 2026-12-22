@@ -1,7 +1,7 @@
 use crate::park::ParkFitResult;
 use isodistrreg::functionals::Average;
 use isodistrreg::partial_order::{
-    CovariateGroups, OrderingInfo, PredictionWorkspace, QualityIndicators,
+    CovariateGroups, MAX_LOWER_SET_NODES, OrderingInfo, PredictionWorkspace, QualityIndicators,
     derive_transitive_reduction, preprocess_uncensored,
 };
 use isodistrreg::routines::{argsort_indices_unstable_by, lexicographic_cmp};
@@ -1752,9 +1752,10 @@ fn parse_config(
 /// ValueError
 ///     If shapes cannot be broadcast, if both `covariates` and `constraints`
 ///     are given, if `y` is not finite, if all weights of a regression are
-///     zero, if `constraints` contains invalid indices or a cycle, or if
-///     independent regressions over the outer broadcast axes produce outputs
-///     of different lengths (see last example).
+///     zero, if `constraints` contains invalid indices or a cycle, if a
+///     regression with `constraints` or a multidimensional covariate has more
+///     than 8192 distinct points, or if independent regressions over the outer
+///     broadcast axes produce outputs of different lengths (see last example).
 ///
 /// Examples
 /// --------
@@ -2013,6 +2014,7 @@ fn isotonic_constrained<'py>(
     // The core asserts edge validity (index bounds, DAG); raise ValueErrors here instead
     // of surfacing Rust panics.
     let n = shape.last().copied().unwrap_or(1);
+    check_partial_order_size(n)?;
     let mut edges = Vec::with_capacity(constraint.nrows());
     for row in constraint.outer_iter() {
         let (i, j) = (row[0], row[1]);
@@ -2180,7 +2182,7 @@ fn isotonic_multidim_covariate<'py>(
             &row_major(w),
             covariate_dimension,
             decreasing,
-        );
+        )?;
         reconcile_length(&mut output_length, result.len())?;
         flat.extend(result);
     }
@@ -2193,6 +2195,17 @@ fn isotonic_multidim_covariate<'py>(
         .into_pyarray(py))
 }
 
+/// The core panics on partially ordered regressions beyond this size.
+fn check_partial_order_size(n: usize) -> PyResult<()> {
+    if n > MAX_LOWER_SET_NODES {
+        return Err(PyValueError::new_err(format!(
+            "a partially ordered regression supports at most {MAX_LOWER_SET_NODES} distinct \
+             points, got {n}"
+        )));
+    }
+    Ok(())
+}
+
 /// Deduplicate a multidimensional covariate and run a partial-order regression on the result.
 /// Returns one value for each unique row of `x`, in lexicographic order.
 fn partial_order_regression(
@@ -2201,9 +2214,10 @@ fn partial_order_regression(
     weight: &[f64],
     dimension: usize,
     decreasing: bool,
-) -> Vec<f64> {
+) -> PyResult<Vec<f64>> {
     let context = preprocess_uncensored(x, y, weight, &CovariateGroups::empty(dimension));
     let n_unique = context.x.len() / dimension;
+    check_partial_order_size(n_unique)?;
     let edges = derive_transitive_reduction(&context.x, n_unique, dimension);
 
     let mut response_sums = vec![0.0; n_unique];
@@ -2231,7 +2245,7 @@ fn partial_order_regression(
         ),
     };
     if weight.iter().all(|&w| w > 0.0) {
-        return fit;
+        return Ok(fit);
     }
 
     // The preprocessing drops observations of weight zero, and with them the rows that have
@@ -2249,7 +2263,8 @@ fn partial_order_regression(
         .copied()
         .reduce(first)
         .expect("every regression has an observation with positive weight");
-    rows.into_iter()
+    let extended = rows
+        .into_iter()
         .map(|row| {
             izip!(context.x.chunks_exact(dimension), &fit)
                 .filter(|(fitted_row, _)| izip!(*fitted_row, row).all(|(f, r)| f <= r))
@@ -2257,7 +2272,8 @@ fn partial_order_regression(
                 .reduce(closest)
                 .unwrap_or(first_level)
         })
-        .collect()
+        .collect();
+    Ok(extended)
 }
 
 /// Write the values yielded by `iter` into `out` in order; the iterator must yield at least

@@ -308,3 +308,13 @@ def test_valid_constraint_indices(constraints, expected):
     np.testing.assert_array_equal(
         isotonic_regression([3, 2, 1], constraints=constraints), expected
     )
+
+
+@pytest.mark.parametrize(
+    "order", [{"constraints": [(0, 1)]}, {"X": np.repeat(np.arange(8193.0), 2)}]
+)
+def test_too_many_partially_ordered_points(order):
+    if "X" in order:
+        order = {"X": order["X"].reshape(-1, 2)}
+    with pytest.raises(ValueError, match="at most 8192 distinct points, got 8193"):
+        isotonic_regression(np.zeros(8193), **order)
