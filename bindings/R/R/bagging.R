@@ -88,15 +88,14 @@ idrbag <- function(y,
     progress,
     seed
   )
-  if (!is.numeric(b) || length(b) != 1 || is.na(b) || b %% 1 != 0 || b < 1) {
-    stop("'b' must be a positive integer")
+  if (!is_count(b)) {
+    stop("'b' must be a positive integer up to .Machine$integer.max")
   }
   if (!is.numeric(p) || length(p) != 1 || is.na(p) || p <= 0 || p >= 1) {
     stop("'p' must be a number in (0,1)")
   }
-  if (!is.numeric(n_jobs) || length(n_jobs) != 1 || is.na(n_jobs) ||
-        n_jobs %% 1 != 0 || n_jobs < 1) {
-    stop("'n_jobs' must be a positive integer")
+  if (!is_count(n_jobs)) {
+    stop("'n_jobs' must be a positive integer up to .Machine$integer.max")
   }
   n_jobs <- as.integer(n_jobs)
   if (isTRUE(replace == 1)) replace <- TRUE

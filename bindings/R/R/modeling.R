@@ -396,10 +396,11 @@ validate <- function(y,
         is.na(pars$eps_rel) || pars$eps_rel <= 0.0) {
     stop("'pars' option 'eps_rel' should be a positive number")
   }
-  if (!is.numeric(pars$max_iter) || length(pars$max_iter) != 1 ||
-        is.na(pars$max_iter) || pars$max_iter < 1 ||
-        pars$max_iter %% 1 != 0) {
-    stop("'pars' option 'max_iter' should be a positive integer")
+  if (!is_count(pars$max_iter)) {
+    stop(
+      "'pars' option 'max_iter' should be a positive integer up to ",
+      ".Machine$integer.max"
+    )
   }
   pars$max_iter <- as.integer(pars$max_iter)
 
@@ -424,6 +425,13 @@ validate <- function(y,
     pars = pars,
     seed = seed
   )
+}
+
+# Whether `x` is one positive whole number that fits R's integer type. The check
+# for finiteness comes before the remainder, as Inf %% 1 is NaN.
+is_count <- function(x) {
+  is.numeric(x) && length(x) == 1 && is.finite(x) && x %% 1 == 0 &&
+    x >= 1 && x <= .Machine$integer.max
 }
 
 #' Predict method for IDR fits

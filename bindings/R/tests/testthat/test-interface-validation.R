@@ -153,3 +153,22 @@ test_that("isotonic_regression validates input and accepts integer vectors", {
     "positive"
   )
 })
+
+test_that("infinite and too large counts are rejected with a clear message", {
+  y <- c(2, 1, 4, 3)
+  X <- data.frame(a = as.double(1:4), b = y)
+  for (count in c(Inf, 3e9)) {
+    expect_error(
+      idrbag(y, X, b = count, p = 0.5, progress = FALSE),
+      "'b' must be a positive integer"
+    )
+    expect_error(
+      idrbag(y, X, b = 2, p = 0.5, n_jobs = count, progress = FALSE),
+      "'n_jobs' must be a positive integer"
+    )
+    expect_error(
+      idr(y, X, pars = list(max_iter = count), progress = FALSE),
+      "'max_iter' should be a positive integer"
+    )
+  }
+})
