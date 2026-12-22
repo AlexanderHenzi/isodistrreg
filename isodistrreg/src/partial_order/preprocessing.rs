@@ -270,10 +270,10 @@ fn group_by_covariate_uncensored<X: Float, Y: Float, W: Float>(
         let last_w = *sorted_weights.last().unwrap();
         *total_weight_per_covariate.last_mut().unwrap() += last_w;
     }
-    debug_assert!(
-        (total_weight_per_covariate.iter().sum::<f64>() - sorted_weights.iter().sum::<f64>()).abs()
-            < 1e-6
-    );
+    debug_assert!({
+        let total_weight = sorted_weights.iter().sum::<f64>();
+        (total_weight_per_covariate.iter().sum::<f64>() - total_weight).abs() <= 1e-9 * total_weight
+    });
     // Gets stored in the final Fit struct, so let's not waste space
     sorted_covariates.shrink_to_fit();
 
@@ -284,7 +284,7 @@ fn group_by_covariate_uncensored<X: Float, Y: Float, W: Float>(
             .filter(|&(&cc, _)| cc == c)
             .map(|(_, &w)| w)
             .sum::<f64>();
-        debug_assert!((check - tw).abs() < 1e-6);
+        debug_assert!((check - tw).abs() <= 1e-9 * tw);
     }
 
     let order = argsort_unstable_by::<Increasing, _>(
@@ -304,7 +304,7 @@ fn group_by_covariate_uncensored<X: Float, Y: Float, W: Float>(
             .filter(|&(&cc, _)| cc == c)
             .map(|(_, &w)| w)
             .sum::<f64>();
-        debug_assert!((check - tw).abs() < 1e-6);
+        debug_assert!((check - tw).abs() <= 1e-9 * tw);
     }
 
     // Gets stored in the final Fit struct, so let's not waste space
@@ -519,7 +519,7 @@ fn group_by_covariate_censored<X: Float, Y: Float, W: Float>(
 
 #[cfg(test)]
 mod test {
-    use super::{preprocess_censored, unify_group_orders};
+    use super::{preprocess_censored, preprocess_uncensored, unify_group_orders};
     use crate::Float;
     use crate::partial_order::CovariateGroups;
 
@@ -537,6 +537,21 @@ mod test {
         assert_eq!(context.y, [0, 0, 1]);
         assert_eq!(context.y_observed, [true, false, true]);
         assert_eq!(context.x_weight, [3.0]);
+    }
+
+    /// The sums that the debug assertions compare are taken in different orders, and their
+    /// rounding errors grow with the weights.
+    #[test]
+    fn large_weights_pass_the_debug_assertions() {
+        let n = 200;
+        let mix = |i: usize, bound: usize| (i * i * 7919 + i * 104_729) % bound;
+        let x: Vec<_> = (0..n)
+            .flat_map(|i| [(mix(i, 23) % 4) as f64, (mix(i, 29) % 4) as f64])
+            .collect();
+        let y: Vec<_> = (0..n).map(|i| mix(i, 1009) as f64).collect();
+        let weights: Vec<_> = (0..n).map(|i| mix(i, 997) as f64 / 0.997 * 1e10).collect();
+        let context = preprocess_uncensored(&x, &y, &weights, &CovariateGroups::empty(2));
+        assert_eq!(context.n_covariate(), 16);
     }
 
     fn icx_sums<X: Float>(covariate: [X; 3]) -> Vec<X> {
