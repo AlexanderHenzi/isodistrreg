@@ -228,11 +228,11 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         cdfs.extend(repeat_n(1.0, zero_count));
         let mut start_index = zero_count;
         for partition in partitions.drain(..) {
+            // A pooled ratio that is exactly 1 in exact arithmetic can round one f32 ulp
+            // above 1; survival never increases, so cap at 1.
+            let step = partition.value.min(1.0);
             for s in &mut survival[start_index..partition.index] {
-                // A pooled ratio that is exactly 1 in exact arithmetic can round one
-                // f32 ulp above 1, which would inflate the survival past 1 and emit a
-                // negative CDF value; survival never increases, so cap at 1.
-                *s = (*s * partition.value).min(1.0);
+                *s *= step;
                 cdfs.push(1.0 - *s);
             }
             start_index = partition.index;

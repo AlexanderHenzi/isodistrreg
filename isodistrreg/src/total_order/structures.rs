@@ -86,13 +86,14 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
         // contract), so a censoring flag carried by a zero-weight observation must not
         // influence the dispatch either: route to the censored kernels only if some
         // POSITIVE-weight observation is censored.
+        let any_censored = censoring.is_some_and(|indicators| {
+            indicators
+                .iter()
+                .zip(weights_to_use)
+                .any(|(&b, &w)| !b && has_mass(w))
+        });
         let output: AlgorithmOutput<X, Y> = match censoring {
-            Some(indicators)
-                if indicators
-                    .iter()
-                    .zip(weights_to_use)
-                    .any(|(&b, &w)| !b && has_mass(w)) =>
-            {
+            Some(indicators) if any_censored => {
                 let fit_increasing = |covariates: &[X]| -> Result<AlgorithmOutput<X, Y>, Error> {
                     let context =
                         preprocess_censored(covariates, responses, indicators, weights_to_use)?;
@@ -162,6 +163,14 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
             unique_covariates,
             thresholds,
         } = output;
+        // The matrix is still threshold-major here, where the pass is cheap. An uncensored
+        // stochastic-dominance fit is left out: it carries most blocks over unchanged from one
+        // threshold to the next, so it rarely steps down unless unequal weights take only a few
+        // values, and the kernel is so fast that the pass would add 5 to 10% to the time of the
+        // fit.
+        if any_censored || matches!(response_order, StochasticOrder::HazardRateOrder) {
+            carry_maximum_forward(&mut cdfs, unique_covariates.len());
+        }
         transpose(&mut cdfs, thresholds.len(), unique_covariates.len());
 
         let _ = settings;
@@ -226,6 +235,26 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                 .chunks_exact(self.thresholds.len())
                 .all(|cdf| cdf.is_sorted())
         );
+    }
+}
+
+/// Replace each threshold's row of a threshold-major CDF matrix by its elementwise maximum
+/// with the rows before it.
+///
+/// Where a CDF is flat, the kernels can evaluate it differently from one threshold to the
+/// next and step down by an ulp. The quantile search relies on exactly sorted CDFs. The
+/// maximum preserves the ordering between covariates.
+fn carry_maximum_forward(cdfs: &mut [f32], n_covariate: usize) {
+    // The empty fit has no covariates
+    let mut rows = cdfs.chunks_exact_mut(n_covariate.max(1));
+    let Some(mut previous) = rows.next() else {
+        return;
+    };
+    for row in rows {
+        for (value, &floor) in row.iter_mut().zip(previous.iter()) {
+            *value = if floor > *value { floor } else { *value };
+        }
+        previous = row;
     }
 }
 
@@ -798,5 +827,77 @@ mod test {
                 }
             }
         }
+    }
+
+    /// The CDF of every covariate is exactly non-decreasing, so that the lower quantile
+    /// finds the first threshold that reaches the probability. In each of these fits a
+    /// flat piece used to step down by an ulp.
+    #[test]
+    fn test_flat_cdf_does_not_step_down() {
+        use StochasticOrder::{HazardRateOrder as Hazard, StochasticDominance as Dominance};
+        let check = |x: &[f64], y: &[f64], events: Option<&[u8]>, order, at, p, expected| {
+            let observed = events.map(|e| e.iter().map(|&e| e == 1).collect::<Vec<_>>());
+            let fit = Fit::<f64, f64>::fit::<f64>(
+                x,
+                y,
+                observed.as_deref(),
+                None,
+                Increasing,
+                order,
+                false,
+                Config,
+                &crate::NoProgress,
+            )
+            .unwrap();
+            let cdf: Vec<_> = fit.cdf(at).collect();
+            assert!(cdf.is_sorted(), "{cdf:?}");
+            assert_eq!(fit.quantile(at, p, false), expected, "{cdf:?}");
+            fit.assert_consistent();
+        };
+        check(
+            &[3.0, 1.0, 3.0, 1.0, 4.0, 4.0, 1.0, 3.0],
+            &[6.0, 3.0, 10.0, 1.0, 2.0, 11.0, 2.0, 0.0],
+            None,
+            Hazard,
+            4.0,
+            0.3,
+            2.0,
+        );
+        check(
+            &[3.0, 2.0, 2.0, 2.0, 1.0, 1.0, 3.0],
+            &[11.0, 5.0, 6.0, 10.0, 4.0, 0.0, 0.0],
+            None,
+            Hazard,
+            2.0,
+            0.2,
+            0.0,
+        );
+        check(
+            &[1.0, 3.0, 0.0, 2.0, 1.0, 2.0],
+            &[0.0, 1.0, 3.0, 4.0, 2.0, 5.0],
+            None,
+            Hazard,
+            2.0,
+            1.0 / 3.0,
+            2.0,
+        );
+        check(
+            &[3.0, 1.0, 0.0, 2.0, 3.0],
+            &[2.0, 3.0, 2.0, 3.0, 2.0],
+            Some(&[1, 1, 0, 0, 0]),
+            Hazard,
+            2.0,
+            0.2,
+            2.0,
+        );
+        check(
+            &[3.0, 2.0, 3.0, 1.0, 1.0],
+            &[4.0, 1.0, 2.0, 1.0, 3.0],
+            Some(&[1, 1, 1, 1, 0]),
+            Dominance,
+            1.0,
+            2.0 / 3.0,
+            1.0,
+        );
     }
 }
