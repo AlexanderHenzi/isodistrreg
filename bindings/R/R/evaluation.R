@@ -483,6 +483,8 @@ crps.data.frame <- function(predictions, y) {
     return(numeric(0))
   }
 
+  # The difference of two integers can overflow.
+  storage.mode(y) <- "double"
   x <- lapply(split(data.matrix(predictions), seq_len(n)), sort)
   m <- ncol(predictions)
   a <- seq.int(0.5 / m, 1 - 0.5 / m, length.out = m)

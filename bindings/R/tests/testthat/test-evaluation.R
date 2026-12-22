@@ -97,3 +97,9 @@ test_that("crps and pit return numeric(0) for data frames without rows", {
   expect_identical(pit(empty, numeric(0)), numeric(0))
   expect_identical(pit(empty, numeric(0), randomize = FALSE), numeric(0))
 })
+
+test_that("crps of integer forecasts does not overflow", {
+  predictions <- data.frame(a = 2000000000L)
+  expect_silent(score <- crps(predictions, -2000000000L))
+  expect_equal(score, 4e9)
+})
