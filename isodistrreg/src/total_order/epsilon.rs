@@ -29,5 +29,6 @@
 /// the factor-of-2 between `f32::EPSILON` and `u_32` either way.
 #[inline]
 pub fn weight_noise_floor(total_weight: f32) -> f32 {
-    8.0 * total_weight * f32::EPSILON
+    // Constants first: `8.0 * total_weight` can exceed the range of f32.
+    total_weight * (8.0 * f32::EPSILON)
 }

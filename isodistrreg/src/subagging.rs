@@ -7,7 +7,6 @@ use crate::partial_order::PredictionWorkspace;
 use crate::prediction::{
     CdfInterpolation, CovariateInterpolator, ResponseCoordinate, search_responses_sorted,
 };
-use crate::preprocessing::validate;
 use crate::routines::{lexicographic_order, transpose};
 use crate::structures::StochasticOrder;
 use crate::total_order;
@@ -399,7 +398,7 @@ impl<X: crate::Float, Y: crate::Float> Member for total_order::Fit<X, Y> {
         _covariate_order: &Self::CovariateOrder,
         _response_order: StochasticOrder,
     ) -> Result<usize, Error> {
-        validate(x.as_chunks::<1>().0, y, y_observed, weight)
+        total_order::validate(x, y, y_observed, weight)
     }
 
     fn has_mass<W: crate::Float>(weight: W) -> bool {

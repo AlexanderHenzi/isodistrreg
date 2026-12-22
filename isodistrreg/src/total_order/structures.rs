@@ -1,11 +1,12 @@
 use crate::Float;
 use crate::error::Error;
 use crate::prediction::{CovariateInterpolator, ResponseCoordinate, search_responses_sorted};
-use crate::preprocessing::validate;
 use crate::routines::transpose;
 use crate::structures::{Increasing, Observation, StochasticOrder};
 use crate::total_order::prediction::{CovariateSearch, GridPredictorState, Interpolation};
-use crate::total_order::preprocessing::{has_mass, preprocess_censored, preprocess_uncensored};
+use crate::total_order::preprocessing::{
+    has_mass, preprocess_censored, preprocess_uncensored, validate,
+};
 use crate::total_order::weight_noise_floor;
 use crate::total_order::{hazard_rate_order, stochastic_dominance};
 use crate::{Decreasing, IntoCdfIterator, IsotonicDistributionalRegressionFit, ProgressTracker};
@@ -62,7 +63,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
         settings: Self::Config,
         progress: &dyn ProgressTracker,
     ) -> Result<Self, Error> {
-        let n = validate(covariates.as_chunks::<1>().0, responses, censoring, weights)?;
+        let n = validate(covariates, responses, censoring, weights)?;
 
         // Equal weights cancel from the estimator, while their f32 sums round unless they
         // happen to be dyadic. Unit weights sum exactly. Weights without mass stay out of the
@@ -559,6 +560,51 @@ mod test {
         let fit = fit_sd(&[1.0, 2.0], &[1.0, 2.0], Some(&[1e-300, 1e-300]));
         assert!(fit.thresholds.is_empty());
         assert!(fit.cdfs.is_empty());
+    }
+
+    /// Weights may use the whole range of f32, as only their ratios matter, but their total
+    /// has to be representable.
+    #[test]
+    fn test_weights_near_and_beyond_f32_max() {
+        let n = 30;
+        let x: Vec<f64> = (0..n).map(|i| f64::from(i % 6)).collect();
+        let y: Vec<f64> = (0..n).map(|i| f64::from(i * 17 % 30)).collect();
+        let observed: Vec<bool> = (0..n).map(|i| i % 4 != 0).collect();
+        let run = |observed: Option<&[bool]>, weight: f64, order| {
+            // Unequal, as equal weights are replaced by ones
+            let factor = |i| if i / 6 % 2 == 0 { 1.0 } else { 0.5 };
+            let weights: Vec<_> = (0..n).map(|i| weight * factor(i)).collect();
+            Fit::<f64, f64>::fit::<f64>(
+                &x,
+                &y,
+                observed,
+                Some(&weights),
+                Increasing,
+                order,
+                false,
+                Config,
+                &crate::NoProgress,
+            )
+        };
+        for order in [
+            StochasticOrder::StochasticDominance,
+            StochasticOrder::HazardRateOrder,
+        ] {
+            for observed in [None, Some(observed.as_slice())] {
+                let unit = run(observed, 1.0, order).unwrap();
+                let large = run(observed, 5e36, order).unwrap();
+                assert!(large.quality_indicators.epsilon.is_finite());
+                for (l, u) in large.cdfs.iter().zip(&unit.cdfs) {
+                    assert!((l - u).abs() < 1e-5, "{l} vs {u}");
+                }
+                for weight in [1e37, 1e39, 1e308] {
+                    assert!(matches!(
+                        run(observed, weight, order),
+                        Err(crate::Error::NotImplemented(_))
+                    ));
+                }
+            }
+        }
     }
 
     /// On already-isotonic data the fit is the empirical point masses, with

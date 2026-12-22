@@ -1,9 +1,32 @@
 use crate::Float;
 use crate::error::Error;
-use crate::preprocessing::validate;
 use crate::structures::Observation;
 use crate::total_order::structures::{AlgorithmContext, CensoredContext, CovariateStatistic};
 use itertools::{Itertools, izip};
+
+/// Check the data of a total-order fit. Returns the number of observations.
+///
+/// On top of the checks that all fits share, the total weight has to be finite in f32, the
+/// precision of the weight arithmetic in the kernels. Their sums can round up, hence the margin.
+pub(crate) fn validate<X: Float, Y: Float, W: Float>(
+    x: &[X],
+    y: &[Y],
+    observed: Option<&[bool]>,
+    weights: Option<&[W]>,
+) -> Result<usize, Error> {
+    let n = crate::preprocessing::validate(x.as_chunks::<1>().0, y, observed, weights)?;
+    let total_weight: f64 = weights
+        .unwrap_or_default()
+        .iter()
+        .map(|weight| weight.to_f64().unwrap())
+        .sum();
+    if total_weight > f64::from(f32::MAX) / 2.0 {
+        return Err(Error::NotImplemented(
+            "the total weight exceeds the range of single precision (1.7e38), divide all weights by a constant",
+        ));
+    }
+    Ok(n)
+}
 
 /// Whether an observation of this weight takes part in a total-order fit.
 ///
@@ -285,7 +308,7 @@ pub fn preprocess_censored<X: Float, Y: Float, W: Float>(
     observed: &[bool],
     weights: &[W],
 ) -> Result<CensoredContext<X, Y>, Error> {
-    let n = validate(x.as_chunks::<1>().0, y, Some(observed), Some(weights))?;
+    let n = validate(x, y, Some(observed), Some(weights))?;
 
     let (observations_response_sorted, thresholds) = {
         // Sort packed values rather than argsort indices: the comparator then reads its
