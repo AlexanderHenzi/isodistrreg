@@ -112,12 +112,12 @@ This function computes the isotonic distributional regression (IDR)
   probabilities for any threshold \code{z} \eqn{P(y > z | X = x)} increase
   with \emph{x}.
 
-  The conditional CDFs are estimated at each threshold in \code{unique(y)}.
-  This is the set where the CDFs may have jumps. If \code{X} contains more
-  than one variable, the CDFs are estimated by solving
-  \code{length(unique(y))} quadratic programs with a built-in operator
-  splitting solver (see references). This might take a while if the training
-  dataset is large.
+  The conditional CDFs are estimated at each threshold in \code{unique(y)},
+  leaving out values that only occur as censored observations or with weight
+  zero. This is the set where the CDFs may have jumps. If \code{X} contains
+  more than one variable, the CDFs are estimated by solving one quadratic
+  program per threshold with a built-in operator splitting solver (see
+  references). This might take a while if the training dataset is large.
 
   Use the argument \code{groups} to group \emph{exchangeable} covariates.
   Exchangeable covariates are indistinguishable except from the order in
