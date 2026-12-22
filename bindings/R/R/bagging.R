@@ -32,8 +32,9 @@
 #' @param grid grid on which the predictive CDFs are evaluated, returned in
 #'     increasing order as \code{points}. Default are the unique values of
 #'     \code{y}.
-#' @param seed integer seed for the random number generator. Only relevant
-#'   when (su)bagging is active.
+#' @param seed non-negative integer seed for drawing the (su)bagging samples. By
+#'   default it is drawn from the random number generator of R, so that results
+#'   can be reproduced with \code{\link{set.seed}}.
 #' @param n_jobs number of worker threads used to fit the individual subsamples
 #'   in parallel. Only relevant when (su)bagging is active. Default is \code{1}
 #'   (serial execution).
@@ -142,6 +143,13 @@ idrbag <- function(y,
     grid <- sort(as.double(grid))
   }
 
+  seed <- inputs$seed
+  if (is.null(seed)) {
+    # Makes the result follow set.seed(). Drawn after all input checks, so that
+    # a call that fails them leaves R's generator untouched.
+    seed <- as.double(sample.int(.Machine$integer.max, 1))
+  }
+
   # Pack the column indices into the orders list
   order_group <- list()
   for (i in seq_along(inputs$orders)) {
@@ -165,7 +173,7 @@ idrbag <- function(y,
     subsample_size = p,
     replace        = replace,
     settings       = inputs$pars,
-    seed           = inputs$seed,
+    seed           = seed,
     n_jobs         = n_jobs,
     show_progress  = inputs$progress
   )

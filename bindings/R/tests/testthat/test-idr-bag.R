@@ -84,3 +84,27 @@ test_that("idrbag() gives the same predictions for a grid in any order", {
   )
   expect_error(bag(numeric(0)), "non-empty")
 })
+
+test_that("idrbag() follows set.seed() unless a seed is given", {
+  bag <- function(r_seed, ...) {
+    set.seed(r_seed)
+    idrbag(
+      as.double(1:20), data.frame(x = 1:20),
+      newdata = data.frame(x = 10), b = 3, p = 0.3, progress = FALSE, ...
+    )$cdf
+  }
+  expect_identical(bag(1), bag(1))
+  expect_false(identical(bag(1), bag(2)))
+  expect_identical(bag(1, seed = 42), bag(2, seed = 42))
+
+  # A given seed and a rejected call both leave the generator of R alone.
+  set.seed(1)
+  state <- .Random.seed
+  X <- data.frame(x = 1:4)
+  expect_error(
+    idrbag(1:4, X, b = 3, p = 0.5, grid = NA, progress = FALSE),
+    "'grid'"
+  )
+  idrbag(1:4, X, b = 3, p = 0.5, seed = 1, progress = FALSE)
+  expect_identical(.Random.seed, state)
+})

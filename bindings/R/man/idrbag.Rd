@@ -90,8 +90,9 @@ sample would otherwise be the full training data.}
 increasing order as \code{points}. Default are the unique values of
 \code{y}.}
 
-\item{seed}{integer seed for the random number generator. Only relevant
-when (su)bagging is active.}
+\item{seed}{non-negative integer seed for drawing the (su)bagging samples. By
+default it is drawn from the random number generator of R, so that results
+can be reproduced with \code{\link{set.seed}}.}
 }
 \value{
 A list of predictions, see \code{\link{predict.idrfit}}.
