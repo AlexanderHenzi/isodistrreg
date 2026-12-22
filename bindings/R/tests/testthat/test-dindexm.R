@@ -76,3 +76,15 @@ test_that("dindexm rejects a subset, also one with as many rows", {
   fit <- dindexm(y ~ x, lm, d, "y", progress = FALSE, subset = NULL)
   expect_s3_class(fit, "dindexfit")
 })
+
+test_that("dindexm reports rows without an index", {
+  d <- data.frame(y = c(1, 3, 2, 5, 4, 6), x = c(1, 2, NA, 4, 5, 6))
+  message <- "each row of 'data'; remove rows with missing values"
+  expect_error(dindexm(y ~ x, lm, d, "y", progress = FALSE), message)
+  expect_error(
+    dindexm(y ~ x, lm, d, "y", progress = FALSE, na.action = na.exclude),
+    message
+  )
+  d <- d[-3, ]
+  expect_s3_class(dindexm(y ~ x, lm, d, "y", progress = FALSE), "dindexfit")
+})

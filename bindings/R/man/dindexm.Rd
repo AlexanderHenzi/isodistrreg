@@ -24,7 +24,8 @@ method. Further arguments in \code{...} are passed to indexfit.
 See examples.}
 
 \item{data}{\code{data.frame} containing the covariates of the index model
-and the response variable. To use a subset of the rows, select them here
+and the response variable. The index model must use all rows, so remove
+rows with missing values first, and select a subset of the rows here
 instead of with an argument of \code{indexfit}.}
 
 \item{response}{name of the response variable in \code{data}.}

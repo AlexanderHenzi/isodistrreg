@@ -11,7 +11,8 @@
 #'   method. Further arguments in \code{...} are passed to indexfit.
 #'   See examples.
 #' @param data \code{data.frame} containing the covariates of the index model
-#'   and the response variable. To use a subset of the rows, select them here
+#'   and the response variable. The index model must use all rows, so remove
+#'   rows with missing values first, and select a subset of the rows here
 #'   instead of with an argument of \code{indexfit}.
 #' @param response name of the response variable in \code{data}.
 #' @param pars parameters for quadratic programming optimization (only relevant
@@ -118,6 +119,12 @@ dindexm <- function(
     X <- matrix(c(X), ncol = 1)
   }
   X <- as.data.frame(X)
+  if (nrow(X) != nrow(data) || anyNA(X)) {
+    stop(
+      "the index model must give a prediction for each row of 'data'; ",
+      "remove rows with missing values"
+    )
+  }
   colnames(X) <- paste0("x", seq_len(ncol(X)))
   idrFit <- idr(
     y = data[, response, drop = TRUE], X = X, pars = pars,
