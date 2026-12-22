@@ -115,11 +115,7 @@ pub fn algorithm_pre_sorted_inner<
 ) -> Vec<F::Value> {
     // Store the sequence of lower sets and their values
     let mut out = vec![F::Value::nan(); n];
-    let mut a_prev = if D::IS_INCREASING {
-        F::Value::neg_infinity()
-    } else {
-        F::Value::infinity()
-    };
+    let mut previous = None;
 
     // Cache may or may not be used - depends on the functional
     let mut cache = HashMap::new();
@@ -135,18 +131,20 @@ pub fn algorithm_pre_sorted_inner<
             &mut cache,
         );
 
-        a_prev = if D::IS_INCREASING {
-            best_value.max(a_prev)
-        } else {
-            best_value.min(a_prev)
+        // An undefined value never wins, unless no set before it was defined either
+        let value = match previous {
+            None => best_value,
+            Some(previous) if D::IS_INCREASING => best_value.max(previous),
+            Some(previous) => best_value.min(previous),
         };
+        previous = Some(value);
         for item in chosen.iter() {
-            out[topological_order[item]] = a_prev;
+            out[topological_order[item]] = value;
         }
 
         active = active.difference(&chosen);
     }
-    debug_assert!(out.iter().all(|v| !v.is_nan()));
+    debug_assert!(out.windows(2).all(|w| w[0].is_nan() == w[1].is_nan()));
     out
 }
 
@@ -200,20 +198,36 @@ fn select_extreme_lower_set<
         lower_set = next;
     }
 
-    let chosen = contenders.iter().max_by_key(|set| set.len()).unwrap();
-    (chosen.clone(), best_value)
+    match contenders.into_iter().max_by_key(BitSet::len) {
+        Some(chosen) => (chosen, best_value),
+        // The functional is undefined on everything that is left, so it joins the previous set
+        None => (active.clone(), F::Value::nan()),
+    }
 }
 
 #[cfg(test)]
 mod test {
-    use crate::functionals::Average;
+    use crate::functionals::{Average, ClippingWrapper, ExpectedShortfall};
     use crate::partial_order::functionals::algorithm_pre_sorted;
-    use crate::structures::{Increasing, Observation};
+    use crate::structures::{Decreasing, Increasing, Observation};
 
     #[test]
     fn empty() {
         let result = algorithm_pre_sorted::<Increasing, _, f64>([].into_iter(), &[], &Average);
         assert!(result.is_empty());
+    }
+
+    /// The expected shortfall at this level needs four observations and stays undefined here.
+    #[test]
+    fn undefined_everywhere() {
+        let functional = ClippingWrapper::new(ExpectedShortfall::new(0.26));
+        let (y, edges) = ([3.0, 0.0, 2.0], [(0, 1), (1, 2)]);
+        let up = algorithm_pre_sorted::<Increasing, _, f64>(y.into_iter(), &edges, &functional);
+        let down = algorithm_pre_sorted::<Decreasing, _, f64>(y.into_iter(), &edges, &functional);
+        assert!(
+            up.iter().chain(&down).all(|v| v.is_nan()),
+            "{up:?} {down:?}"
+        );
     }
 
     #[test]

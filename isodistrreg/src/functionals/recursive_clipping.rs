@@ -15,6 +15,19 @@ fn index(r: usize, s: usize) -> usize {
     s * (s + 1) / 2 + r
 }
 
+/// Clip a value to the bounds from its splits, which are infinite if there was no defined split.
+///
+/// An undefined value without bounds stays undefined, while `max` and `min` would ignore the NaN
+/// and return an infinite bound.
+#[inline]
+fn clip<V: NumFloat>(value: V, lower: V, upper: V) -> V {
+    if value.is_nan() && lower == V::neg_infinity() && upper == V::infinity() {
+        value
+    } else {
+        value.max(lower).min(upper)
+    }
+}
+
 pub struct ClippingWrapper<F: Functional>(F);
 impl<F: Functional> ClippingWrapper<F> {
     pub fn new(functional: F) -> Self {
@@ -95,7 +108,7 @@ impl<F: Functional> CauchyMeanValueFunctional for ClippingWrapper<F> {
                     upper = upper.min(l.max(r));
                 }
 
-                shared[index(r, s)] = raw.max(lower).min(upper);
+                shared[index(r, s)] = clip(raw, lower, upper);
             }
         }
 
@@ -187,9 +200,7 @@ impl<F: Functional> CauchyMeanValueFunctional for ClippingWrapper<F> {
             }
 
             let unclipped_value = self.0.evaluate(current.elements.iter().flat_map(get_data));
-            let value = unclipped_value
-                .max(current.lower_bound)
-                .min(current.upper_bound);
+            let value = clip(unclipped_value, current.lower_bound, current.upper_bound);
             cache.insert(current.elements, value);
 
             match waiting.pop() {
@@ -256,7 +267,9 @@ impl<const B: usize, V: crate::Float> PartialClipping<B, V> {
 
 #[cfg(test)]
 mod test {
-    use crate::functionals::{CauchyMeanValueFunctional, ClippingWrapper, Variance};
+    use crate::functionals::{
+        CauchyMeanValueFunctional, ClippingWrapper, ExpectedShortfall, Variance,
+    };
     use crate::structures::Observation;
 
     /// A split with an undefined (NaN) side imposes no clipping constraint: the raw
@@ -276,5 +289,46 @@ mod test {
         let functional = ClippingWrapper::new(Variance::new());
         let got = functional.evaluate_total_order(0..2, &get_data);
         assert!((got - 13.0 / 3.0).abs() < 1e-12, "{got}");
+    }
+
+    /// Expected shortfall at 0.26 needs four observations. Smaller blocks are undefined and
+    /// may not affect the block that has enough of them: {1, 2, 3, 4} has (1 + 0.04 * 2) / 1.04.
+    #[test]
+    fn undefined_blocks_stay_undefined() {
+        let get_data = |g: usize| {
+            std::iter::once(Observation {
+                x: (),
+                y: g as f64 + 1.0,
+                observed: (),
+                weight: 1.0,
+            })
+        };
+        let functional = ClippingWrapper::new(ExpectedShortfall::new(0.26));
+        for n in 1..=3 {
+            let value = functional.evaluate_total_order(0..n, &get_data);
+            assert!(value.is_nan(), "{n}: {value}");
+        }
+        let value = functional.evaluate_total_order(0..4, &get_data);
+        assert!((value - 1.08 / 1.04).abs() < 1e-12, "{value}");
+    }
+
+    /// The same for the partial-order evaluation and the regression that is built on it. After
+    /// the first four of the six covariates, the last two are too few to have a value.
+    #[cfg(feature = "partial-order")]
+    #[test]
+    fn undefined_sets_stay_undefined() {
+        use crate::partial_order::tonic_regression_pre_sorted;
+        use crate::structures::Increasing;
+
+        let functional = ClippingWrapper::new(ExpectedShortfall::new(0.26));
+        let chain: Vec<_> = (1..6).map(|i| (i - 1, i)).collect();
+        let fitted = tonic_regression_pre_sorted::<Increasing, _, f64>(
+            [1.0, 2.0, 3.0, 4.0, 5.0, 6.0].into_iter(),
+            &chain,
+            &functional,
+        );
+        for value in fitted {
+            assert!((value - 1.08 / 1.04).abs() < 1e-12, "{value}");
+        }
     }
 }
