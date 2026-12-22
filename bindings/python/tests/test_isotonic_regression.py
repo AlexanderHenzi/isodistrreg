@@ -147,3 +147,54 @@ def test_broadcast_regressions_keep_their_position(X, decreasing):
         for i, j in np.ndindex(2, 3):
             expected = isotonic_regression(y[i, j], X, weight[i, j], decreasing)
             np.testing.assert_array_equal(result[i, j], expected)
+
+
+SCHEMES = {
+    "index": {},
+    "1-D covariate": {"X": [1.0, 2.0, 3.0]},
+    "2-D covariate": {"X": [[1.0, 1.0], [2.0, 2.0], [3.0, 3.0]]},
+    "constraints": {"constraints": [(0, 1), (1, 2)]},
+}
+
+
+@pytest.mark.parametrize(
+    "y, weight, constraints",
+    [
+        ([3, 4], [1, 0], [(0, 1)]),
+        ([3, 4], [0, 1], [(0, 1)]),
+        ([1, 5, 2], [1, 0, 1], [(0, 1), (1, 2)]),
+        # An isolated observation, and a component that has no weight at all
+        ([1, 5, 2], [1, 0, 1], [(0, 2)]),
+        ([1, 5, 2, 4], [1, 0, 1, 0], [(0, 2), (1, 3)]),
+        # 0 lies below 1, which must stay above 2, and below 3
+        ([0, 0, 1, 5], [0, 0, 1, 1], [(0, 1), (0, 3), (2, 1)]),
+        ([1, 2], [1, 0], np.empty((0, 2), dtype=int)),
+    ],
+)
+@pytest.mark.parametrize("decreasing", [False, True])
+def test_zero_weights_with_constraints(y, weight, constraints, decreasing):
+    y, weight = np.array(y, dtype=float), np.array(weight, dtype=float)
+    fit = isotonic_regression(
+        y, sample_weight=weight, constraints=constraints, decreasing=decreasing
+    )
+    for i, j in constraints:
+        assert fit[i] >= fit[j] if decreasing else fit[i] <= fit[j]
+
+    # The other observations are fitted as if those without weight were tiny
+    reference = isotonic_regression(
+        y,
+        sample_weight=np.maximum(weight, 1e-12),
+        constraints=constraints,
+        decreasing=decreasing,
+    )
+    positive = weight > 0
+    np.testing.assert_allclose(fit[positive], reference[positive], atol=1e-9)
+
+
+@pytest.mark.parametrize("scheme", SCHEMES.values(), ids=SCHEMES)
+@pytest.mark.parametrize(
+    "weight", [[[1, 1, 1], [0, 0, 0]], [[1], [0]]], ids=["full", "broadcast"]
+)
+def test_every_regression_needs_a_positive_weight(scheme, weight):
+    with pytest.raises(ValueError, match="at least one positive value"):
+        isotonic_regression([1, 3, 2], sample_weight=weight, **scheme)

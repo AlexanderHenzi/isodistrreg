@@ -1732,7 +1732,8 @@ fn parse_config(
 ///     Order-defining covariates. A trailing axis of length ``d > 1`` triggers
 ///     the multidimensional case.
 /// sample_weight : array_like, optional
-///     Non-negative observation weights. Defaults to uniform weights.
+///     Non-negative observation weights, at least one of them positive in each
+///     regression. Defaults to uniform weights.
 /// decreasing : bool, default False
 ///     Fit a monotone-decreasing regression instead of increasing.
 /// constraints : array_like of shape (m, 2), optional
@@ -1747,8 +1748,9 @@ fn parse_config(
 /// ------
 /// ValueError
 ///     If shapes cannot be broadcast, if both `covariates` and `constraints`
-///     are given, or if independent regressions over the outer broadcast axes
-///     produce outputs of different lengths (see last example).
+///     are given, if all weights of a regression are zero, or if independent
+///     regressions over the outer broadcast axes produce outputs of different
+///     lengths (see last example).
 ///
 /// Examples
 /// --------
@@ -1841,9 +1843,14 @@ fn isotonic_regression<'py>(
                 "sample_weight must contain only finite non-negative values",
             ));
         }
-        if !w_arr.is_empty() && !w_arr.iter().any(|v| *v > 0.0) {
+        // Broadcasting repeats these lanes, so they stand for those of every regression.
+        if w_arr
+            .rows()
+            .into_iter()
+            .any(|lane| !lane.is_empty() && lane.iter().all(|&v| v == 0.0))
+        {
             return Err(PyValueError::new_err(
-                "sample_weight must contain at least one positive value",
+                "sample_weight must contain at least one positive value for each regression",
             ));
         }
     }
@@ -2198,8 +2205,7 @@ fn write_lane<I: IntoIterator<Item = f64>>(mut out: ArrayViewMut1<'_, f64>, iter
     }
     assert_eq!(
         written, expected,
-        "a regression lane produced {written} fitted values but {expected} were expected; \
-         this typically means all sample weights in one lane are zero"
+        "a regression lane produced {written} fitted values but {expected} were expected"
     );
 }
 
