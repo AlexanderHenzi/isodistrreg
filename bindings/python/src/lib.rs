@@ -1475,7 +1475,12 @@ struct KdamProgress {
 impl KdamProgress {
     fn new() -> Self {
         Self {
-            bar: Mutex::new(tqdm!(total = 0, force_refresh = true, desc = "Fitting IDR")),
+            // The widget in a notebook keeps the total that the bar is created with.
+            bar: Mutex::new(tqdm!(
+                total = subagging::TRACKER_STEPS,
+                force_refresh = true,
+                desc = "Fitting IDR"
+            )),
         }
     }
 }

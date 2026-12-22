@@ -296,8 +296,9 @@ impl<I: CovariateInterpolator> IntoIterator for Interpolation<'_, I> {
     }
 }
 
-/// Granularity with which the outer progress tracker gets updated.
-const TRACKER_STEPS: usize = 100;
+/// Granularity with which the outer progress tracker gets updated: the total that a [`Fit`]
+/// sets on it.
+pub const TRACKER_STEPS: usize = 100;
 
 struct MultiTracker<'a, const STEPS: usize> {
     parent: &'a dyn ProgressTracker,

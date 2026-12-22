@@ -5,6 +5,7 @@ extension at the same time. With the GIL, threads only overlap while one of them
 runs without it, as fits and predictions do.
 """
 
+import ast
 import subprocess
 import sys
 import sysconfig
@@ -215,3 +216,11 @@ def test_progress_in_notebook_without_widgets(missing):
     )
     assert result.returncode == 0, result.stderr
     assert "Fitting IDR" in result.stderr
+
+
+def test_progress_widget_fills_up():
+    result = run_in_notebook("fit(); print([(b.max, b.value, b.values) for b in bars])")
+    assert result.returncode == 0, result.stderr
+    [(maximum, value, values)] = ast.literal_eval(result.stdout)
+    assert values[0] == 1 and values == sorted(values)
+    assert value == maximum > 1
