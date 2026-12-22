@@ -1253,8 +1253,9 @@ impl IDR {
 
     /// The unique training response thresholds (read-only).
     ///
-    /// A sorted 1-D array of the distinct response values observed during
-    /// training. These are the points at which ``cdf`` returns values.
+    /// A sorted 1-D array of the distinct training responses, without the
+    /// censored ones and those of zero weight. These are the points at which
+    /// ``cdf`` returns values.
     #[getter]
     fn thresholds<'py>(this: Bound<'py, Self>) -> PyResult<Bound<'py, PyUntypedArray>> {
         dispatch_dtype!(&this.get().inner, fit => thresholds_view(fit, &this))

@@ -77,13 +77,14 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
     Attributes
     ----------
     X_unique_ : ndarray of shape (n_unique, n_features)
-        Sorted, deduplicated training covariates; the covariate grid on which
-        the fitted conditional CDFs are stored. Stored at the dtype of the
-        training covariates.
+        Sorted, deduplicated training covariates, without those of zero weight;
+        the covariate grid on which the fitted conditional CDFs are stored.
+        Stored at the dtype of the training covariates.
     thresholds_ : ndarray of shape (n_thresholds,)
-        Sorted, deduplicated training responses; the grid of thresholds on
-        which the fitted conditional CDFs are stored. Stored at the dtype of
-        the training responses.
+        Sorted, deduplicated training responses, without the censored ones and
+        those of zero weight; the grid of thresholds on which the fitted
+        conditional CDFs are stored. Stored at the dtype of the training
+        responses.
     n_features_in_ : int
         Number of features seen during :term:`fit`.
     feature_names_in_ : ndarray of shape (`n_features_in_`,)

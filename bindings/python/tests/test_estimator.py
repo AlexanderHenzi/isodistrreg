@@ -127,6 +127,16 @@ class TestFit:
         assert est.X_unique_.shape == (len(np.unique(X[:, 0])), 1)
         np.testing.assert_array_equal(est.thresholds_, np.unique(y))
 
+    def test_thresholds_leave_out_censored_and_zero_weight_responses(self, data):
+        X, y = data
+        observed = np.arange(40) % 3 != 0
+        weight = np.arange(40) % 4 != 0
+        est = IsotonicDistributionalRegressor().fit(
+            X, y, sample_weight=weight, y_observed=observed
+        )
+        np.testing.assert_array_equal(est.thresholds_, np.unique(y[observed & weight]))
+        np.testing.assert_array_equal(est.X_unique_, np.unique(X[weight], axis=0))
+
     def test_sample_weight_and_y_observed(self, data):
         X, y = data
         est = IsotonicDistributionalRegressor().fit(
