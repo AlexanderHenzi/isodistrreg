@@ -204,6 +204,7 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
         # A structured y carries the event indicator; unpack it before
         # scikit-learn's validation, which only accepts a numeric y.
         y, y_observed = split_censored_outcome(y, y_observed)
+        _reject_temporal(X, y, sample_weight, y_observed)
         X, y = validate_data(self, X, y, y_numeric=True)
 
         if sample_weight is not None:
@@ -370,11 +371,34 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
     def _check_covariates(self, X: npt.ArrayLike) -> npt.NDArray[Any]:
         """Validate prediction-time covariates against the fitted model."""
         check_is_fitted(self)
+        _reject_temporal(X)
         return cast(npt.NDArray[Any], validate_data(self, X, reset=False))
 
     @staticmethod
     def _check_grid(values: npt.ArrayLike, name: str) -> npt.NDArray[np.float64]:
+        _reject_temporal(values)
         values = np.asarray(values, dtype=np.float64)
         if values.ndim > 1:
             raise ValueError(f"{name} must be a scalar or 1-D array-like")
         return values
+
+
+def _reject_temporal(*arguments: npt.ArrayLike | None) -> None:
+    """Reject ``datetime64`` and ``timedelta64`` input with the core's message.
+
+    The core does this for what it receives, but a cast to float on the way there
+    has already turned temporal values into raw unit counts.
+    """
+    for values in arguments:
+        array = np.asarray(values)
+        # A list that mixes temporal scalars with numbers becomes an object array.
+        elements = array.ravel() if array.dtype.kind == "O" else [array]
+        for element in elements:
+            if isinstance(element, (np.datetime64, np.timedelta64)) or (
+                isinstance(element, np.ndarray) and element.dtype.kind in "mM"
+            ):
+                raise ValueError(
+                    f"{element.dtype} input is not supported; pass numbers in an "
+                    'explicit unit instead, e.g. `t / np.timedelta64(1, "D")` for '
+                    "durations in days (subtract a reference date first for datetime64)"
+                )

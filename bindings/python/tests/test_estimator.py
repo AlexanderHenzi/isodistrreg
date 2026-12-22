@@ -141,6 +141,8 @@ class TestFit:
             IsotonicDistributionalRegressor().fit(X, temporal)
         with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
             IsotonicDistributionalRegressor().fit(temporal.reshape(-1, 1), y)
+        with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+            IsotonicDistributionalRegressor().fit(X, y, sample_weight=temporal)
 
     @pytest.mark.parametrize(
         "indicator", [np.ones(40) + 1, np.array(["yes"] * 40), np.array([1.5] * 40)]
@@ -259,6 +261,55 @@ class TestPredictionMethods:
             est.quantile(X[:2], [[0.5]])
         with pytest.raises(ValueError, match="1-D"):
             est.cdf_at(X[:2], [[0.5]])
+
+    @pytest.mark.parametrize(
+        "temporal",
+        [
+            np.array([0, 1], dtype="timedelta64[h]"),
+            np.array([0, 1], dtype="datetime64[D]"),
+            [np.timedelta64(0, "h"), np.timedelta64(1, "h")],
+            np.timedelta64(1, "h"),
+        ],
+        ids=["timedelta", "datetime", "list", "scalar"],
+    )
+    def test_temporal_input_is_rejected_with_the_core_hint(self, data, temporal):
+        # Read as raw unit counts, 0 and 1 would be valid thresholds and levels.
+        X, y = data
+        est = IsotonicDistributionalRegressor().fit(X, y)
+        for method in (est.cdf_at, est.quantile):
+            with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+                method(X[:2], temporal)
+        for method in (est.predict, est.cdf):
+            with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+                method(np.reshape(temporal, (-1, 1)))
+
+    def test_temporal_pandas_series_is_rejected(self, data):
+        pd = pytest.importorskip("pandas")
+        X, y = data
+        est = IsotonicDistributionalRegressor().fit(X, y)
+        with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+            est.cdf_at(X[:2], pd.Series(pd.to_timedelta([2], unit="D")))
+        weights = pd.Series(pd.to_timedelta(np.ones(len(y)), unit="D"))
+        with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+            IsotonicDistributionalRegressor().fit(X, y, sample_weight=weights)
+
+    def test_durations_in_a_list_of_numbers_are_rejected(self, data):
+        X, y = data
+        est = IsotonicDistributionalRegressor().fit(X, y)
+
+        def mixed(values):
+            return [np.timedelta64(24, "h"), *values[1:].tolist()]
+
+        for call in (
+            lambda: est.cdf_at(X[:2], mixed(y[:3])),
+            lambda: est.quantile(X[:2], mixed(np.array([0.25, 0.5, 0.75]))),
+            lambda: est.predict(np.reshape(mixed(X[:, 0]), (-1, 1))),
+            lambda: est.fit(np.reshape(mixed(X[:, 0]), (-1, 1)), y),
+            lambda: est.fit(X, mixed(y)),
+            lambda: est.fit(X, y, sample_weight=mixed(np.ones(40))),
+        ):
+            with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+                call()
 
     def test_pipeline_with_dataframe(self, data):
         pd = pytest.importorskip("pandas")
