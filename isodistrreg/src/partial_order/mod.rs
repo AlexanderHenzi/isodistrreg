@@ -17,4 +17,5 @@ pub use prediction::Interpolation;
 pub(crate) use preprocessing::validate;
 pub use preprocessing::{preprocess_censored, preprocess_uncensored};
 pub use routines::derive_transitive_reduction;
+pub(crate) use routines::next_lower_set;
 pub use structures::*;

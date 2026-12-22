@@ -170,109 +170,38 @@ fn select_extreme_lower_set<
     } else {
         F::Value::neg_infinity()
     };
-    let mut contenders = Vec::new();
+    let mut contenders: Vec<BitSet<B>> = Vec::new();
 
-    dfs::<D, _, _, _, _>(
-        BitSet::new(),
-        &BitSet::new(),
-        &mut best_value,
-        &mut contenders,
-        successors_inclusive,
-        predecessors,
-        active,
-        &get_data,
-        functional,
-        cache,
-    );
+    let mut lower_set = active.clone();
+    while !lower_set.is_empty() {
+        let next = routines::next_lower_set(active, &lower_set, successors_inclusive);
+
+        let value = functional.evaluate_partial_order(
+            &lower_set,
+            successors_inclusive,
+            predecessors,
+            &get_data,
+            cache,
+        );
+        let is_better = if D::IS_INCREASING {
+            value < best_value
+        } else {
+            value > best_value
+        };
+        if is_better {
+            best_value = value;
+            contenders.clear();
+            contenders.push(lower_set);
+        } else if value == best_value {
+            contenders.retain(|existing| !existing.is_superset_of(&lower_set));
+            contenders.push(lower_set);
+        }
+
+        lower_set = next;
+    }
 
     let chosen = contenders.iter().max_by_key(|set| set.len()).unwrap();
     (chosen.clone(), best_value)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline]
-fn dfs<
-    D: Direction,
-    const B: usize,
-    F: CauchyMeanValueFunctional,
-    G: Fn(usize) -> I + Clone,
-    I: Iterator<Item = Observation<(), F::Response, F::Censoring>> + Clone,
->(
-    in_set: BitSet<B>,
-    forbidden: &BitSet<B>,
-    best_value: &mut F::Value,
-    contenders: &mut Vec<BitSet<B>>,
-    successors_inclusive: &[BitSet<B>],
-    predecessors: &[BitSet<B>],
-    active: &BitSet<B>,
-    get_data: &G,
-    functional: &F,
-    cache: &mut HashMap<BitSet<B>, F::Value>,
-) {
-    let decided = in_set.union(forbidden);
-    let undecided = active.difference(&decided);
-
-    // Available v: undecided and all predecessors (incl) of v are already in in_set
-    // (equivalently, strict preds ⊆ in_set since v itself is not in_set yet).
-    match undecided.min() {
-        None => {
-            // We found a lower set that we should check
-            let lower_set = in_set;
-            if lower_set.is_empty() {
-                return;
-            }
-
-            let value = functional.evaluate_partial_order(
-                &lower_set,
-                successors_inclusive,
-                predecessors,
-                get_data,
-                cache,
-            );
-            let is_better = if D::IS_INCREASING {
-                value < *best_value
-            } else {
-                value > *best_value
-            };
-            if is_better {
-                *best_value = value;
-                contenders.clear();
-                contenders.push(lower_set);
-            } else if value == *best_value {
-                contenders.retain(|existing| !existing.is_superset_of(&lower_set));
-                contenders.push(lower_set);
-            }
-        }
-        Some(minimal_element) => {
-            // include v
-            dfs::<D, _, _, _, _>(
-                in_set.with_singleton(minimal_element),
-                forbidden,
-                best_value,
-                contenders,
-                successors_inclusive,
-                predecessors,
-                active,
-                get_data,
-                functional,
-                cache,
-            );
-
-            // exclude v => forbid v and everything above it (keeps "lower set" property)
-            dfs::<D, _, _, _, _>(
-                in_set,
-                &forbidden.union(&successors_inclusive[minimal_element]),
-                best_value,
-                contenders,
-                successors_inclusive,
-                predecessors,
-                active,
-                get_data,
-                functional,
-                cache,
-            );
-        }
-    }
 }
 
 #[cfg(test)]
@@ -309,6 +238,25 @@ mod test {
             &Average,
         );
         assert_eq!(result, vec![0.0, 0.0, 1.0, 2.0, 3.0]);
+    }
+
+    /// The enumeration of lower sets may not use the call stack for a poset this deep.
+    #[test]
+    fn long_chain_fits_on_a_small_stack() {
+        let n = 1000;
+        let fitted = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                algorithm_pre_sorted::<Increasing, _, _>(
+                    (0..n).rev().map(|i| i as f64),
+                    &(1..n).map(|i| (i - 1, i)).collect::<Vec<_>>(),
+                    &Average,
+                )
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(fitted, vec![(n - 1) as f64 / 2.0; n]);
     }
 
     #[test]

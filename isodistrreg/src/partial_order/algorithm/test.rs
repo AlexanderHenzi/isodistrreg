@@ -170,6 +170,47 @@ fn comparable_pair_is_feasible_under_decreasing() {
     assert_eq!(spec, [0.0, 1.0, 1.0, 1.0]);
 }
 
+/// Comonotone covariates have the most deeply nested lower sets, and an antichain in front of
+/// them makes the enumeration itself deep. Neither may use up the call stack, which is small on
+/// the worker threads that fit subsamples.
+#[test]
+fn nested_lower_sets_fit_on_a_small_stack() {
+    fn fit_on_small_stack(n: usize, n_incomparable: usize) -> Vec<f32> {
+        let x = (0..n)
+            .flat_map(|i| {
+                if i < n_incomparable {
+                    [i as f64, -(i as f64)]
+                } else {
+                    [i as f64, i as f64]
+                }
+            })
+            .collect();
+        // One event at each end of the chain, everything else is censored in between
+        let y = (0..n).map(|i| if i == 0 { 2.0 } else { 1.0 }).collect();
+        let observed = (0..n).map(|i| i == 0 || i == n - 1).collect();
+        let context = preprocess(&(2, x, y, observed, vec![1.0; n]));
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || partial_order::censored::<Increasing, _, _>(&context, &NoProgress).cdfs)
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    // Everything pools at the first threshold: one event among all n at risk. The second event
+    // completes the curve of the first covariate only.
+    let n = 80;
+    let cdfs = fit_on_small_stack(n, 0);
+    assert_eq!(cdfs.len(), 2 * n);
+    for &value in &cdfs[..n] {
+        assert!((value - 1.0 / n as f32).abs() < 1e-6, "{value}");
+    }
+    assert_eq!(cdfs[n], 1.0);
+
+    let cdfs = fit_on_small_stack(70, 6);
+    assert_eq!(cdfs.len(), 2 * 70);
+}
+
 mod differential {
     use super::*;
     use rand::rngs::StdRng;

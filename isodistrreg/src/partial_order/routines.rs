@@ -115,6 +115,32 @@ pub fn derive_transitive_reduction<X: PartialOrd>(
     edges
 }
 
+/// The lower set of `universe` that follows its lower set `current`, which may not be empty.
+///
+/// Starting from `universe` itself, this steps through all of its lower sets and ends with the
+/// empty set. The order is that of a depth-first search that decides on the elements by increasing
+/// index and first tries to include each of them. Such a search needs a stack as deep as `universe`
+/// is large, while here `current` is the entire search state.
+///
+/// Elements are indexed in topological order, so an element's predecessors have smaller indices.
+#[inline]
+pub fn next_lower_set<const B: usize>(
+    universe: &BitSet<B>,
+    current: &BitSet<B>,
+    successors_inclusive: &[BitSet<B>],
+) -> BitSet<B> {
+    // The most recent inclusion is the one to revert. Exclusions that were made before it stay,
+    // and everything that isn't above an excluded element gets included.
+    let reverted = current.max().expect("the empty set is the last lower set");
+    let mut next = universe.difference(&successors_inclusive[reverted]);
+    while let Some(excluded) = next.difference(current).min()
+        && excluded < reverted
+    {
+        next = next.difference(&successors_inclusive[excluded]);
+    }
+    next
+}
+
 /// Compute the lower or upper neighbors of a new target.
 ///
 /// The comments are written for when computing the lower neighbors.

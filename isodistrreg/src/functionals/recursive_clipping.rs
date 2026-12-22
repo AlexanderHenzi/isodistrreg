@@ -1,10 +1,12 @@
 use crate::functionals::{CauchyMeanValueFunctional, Functional};
 #[cfg(feature = "partial-order")]
-use crate::partial_order::BitSet;
+use crate::partial_order::{BitSet, next_lower_set};
 use crate::structures::Observation;
 use num_traits::Float as NumFloat;
 #[cfg(feature = "partial-order")]
 use std::collections::HashMap;
+#[cfg(feature = "partial-order")]
+use std::mem;
 use std::ops::Range;
 
 /// Packed-triangle index for cell `(r, s)` with `r <= s`.
@@ -143,16 +145,19 @@ impl<F: Functional> CauchyMeanValueFunctional for ClippingWrapper<F> {
     /// ```
     ///
     /// where P_S are the two-block partitions of S into a (globally extendable) lower
-    /// part and upper part. `dfs` enumerates the induced lower sets A of S; the pairs
-    /// (A, S∖A) are exactly the nondegenerate P_S by the canonical-witness lemma: a
+    /// part and upper part. `next_lower_set` enumerates the induced lower sets A of S; the
+    /// pairs (A, S∖A) are exactly the nondegenerate P_S by the canonical-witness lemma: a
     /// global pair (L, U) with S∩L = A, S∩U = S∖A exists iff down(A) ∩ up(S∖A) = ∅,
     /// which holds for every induced lower set (witnesses L₀ = down(A), U₀ = up(S∖A)).
-    /// The empty/full skip inside `dfs` is the RKM_∅-undefined convention shared with
+    /// Skipping the empty and full lower sets is the RKM_∅-undefined convention shared with
     /// the chain reference (`total_order::stochastic_dominance::censored::definition`);
     /// the recursion runs on clipped (RKM) values via the cache, and NaN sides impose
     /// no constraint. The literal u64-mask implementation of the same recursion lives
     /// in `partial_order::algorithm::definition` and is differentially compared in
     /// `partial_order::algorithm::test`.
+    ///
+    /// The sets nest as deeply as S has elements, so the sets that wait for the value of a
+    /// part are kept on the heap instead of on the call stack.
     #[cfg(feature = "partial-order")]
     fn evaluate_partial_order<
         const B: usize,
@@ -162,7 +167,7 @@ impl<F: Functional> CauchyMeanValueFunctional for ClippingWrapper<F> {
         &self,
         elements: &BitSet<B>,
         successors_inclusive: &[BitSet<B>],
-        predecessors: &[BitSet<B>],
+        _predecessors: &[BitSet<B>],
         get_data: &G,
         cache: &mut HashMap<BitSet<B>, F::Value>,
     ) -> F::Value {
@@ -170,122 +175,82 @@ impl<F: Functional> CauchyMeanValueFunctional for ClippingWrapper<F> {
             return *result;
         }
 
-        let unclipped_value = self.0.evaluate(elements.iter().flat_map(get_data));
+        let mut waiting = Vec::new();
+        let mut current = PartialClipping::new(elements.clone(), successors_inclusive);
+        loop {
+            if let Some(part) = current.advance(successors_inclusive, cache) {
+                waiting.push(mem::replace(
+                    &mut current,
+                    PartialClipping::new(part, successors_inclusive),
+                ));
+                continue;
+            }
 
-        let (mut lower_bound, mut upper_bound) = (F::Value::neg_infinity(), F::Value::infinity());
-        dfs(
-            BitSet::new(),
-            &BitSet::new(),
-            elements,
-            &mut lower_bound,
-            &mut upper_bound,
-            successors_inclusive,
-            predecessors,
-            get_data,
-            self,
-            cache,
-        );
+            let unclipped_value = self.0.evaluate(current.elements.iter().flat_map(get_data));
+            let value = unclipped_value
+                .max(current.lower_bound)
+                .min(current.upper_bound);
+            cache.insert(current.elements, value);
 
-        let value = unclipped_value.max(lower_bound).min(upper_bound);
-
-        cache.insert(elements.clone(), value);
-
-        value
+            match waiting.pop() {
+                Some(parent) => current = parent,
+                None => return value,
+            }
+        }
     }
 }
 
+/// A set whose clipping bounds are being collected, one split at a time.
 #[cfg(feature = "partial-order")]
-#[allow(clippy::too_many_arguments)]
-fn dfs<
-    const B: usize,
-    F: Functional,
-    G: Fn(usize) -> I + Clone,
-    I: Iterator<Item = Observation<(), F::Response, F::Censoring>> + Clone,
->(
-    in_set: BitSet<B>,
-    forbidden: &BitSet<B>,
-    universe: &BitSet<B>,
-    lower_bound: &mut F::Value,
-    upper_bound: &mut F::Value,
-    successors_inclusive: &[BitSet<B>],
-    predecessors: &[BitSet<B>],
-    get_data: &G,
-    recursive_functional: &ClippingWrapper<F>,
-    cache: &mut HashMap<BitSet<B>, F::Value>,
-) {
-    let decided = in_set.union(forbidden);
-    let undecided = universe.difference(&decided);
+struct PartialClipping<const B: usize, V> {
+    elements: BitSet<B>,
+    /// Lower part of the split to process next; empty once all splits are done.
+    lower_set: BitSet<B>,
+    lower_bound: V,
+    upper_bound: V,
+}
 
-    // Available v: undecided and all predecessors (incl) of v are already in in_set
-    // (equivalently, strict preds ⊆ in_set since v itself is not in_set yet).
-    match undecided.min() {
-        None => {
-            // We found a lower set that we should check
-
-            // No bounds for these extremes
-            let lower_set = in_set;
-            if lower_set.is_empty() || lower_set.eq(universe) {
-                return;
-            }
-            let upper_set = universe.difference(&lower_set);
-
-            let lower_set_value = recursive_functional.evaluate_partial_order(
-                &lower_set,
-                successors_inclusive,
-                predecessors,
-                get_data,
-                cache,
-            );
-            if lower_set_value.is_nan() {
-                return;
-            }
-
-            let upper_set_value = recursive_functional.evaluate_partial_order(
-                &upper_set,
-                successors_inclusive,
-                predecessors,
-                get_data,
-                cache,
-            );
-            if upper_set_value.is_nan() {
-                return;
-            }
-
-            let lowest = lower_set_value.min(upper_set_value);
-            let highest = lower_set_value.max(upper_set_value);
-
-            *lower_bound = lower_bound.max(lowest);
-            *upper_bound = upper_bound.min(highest);
+#[cfg(feature = "partial-order")]
+impl<const B: usize, V: crate::Float> PartialClipping<B, V> {
+    fn new(elements: BitSet<B>, successors_inclusive: &[BitSet<B>]) -> Self {
+        // The first lower set is `elements` itself, which gives no split
+        let lower_set = next_lower_set(&elements, &elements, successors_inclusive);
+        Self {
+            elements,
+            lower_set,
+            lower_bound: V::neg_infinity(),
+            upper_bound: V::infinity(),
         }
-        Some(minimal_element) => {
-            // include v
-            dfs(
-                in_set.with_singleton(minimal_element),
-                forbidden,
-                universe,
-                lower_bound,
-                upper_bound,
-                successors_inclusive,
-                predecessors,
-                get_data,
-                recursive_functional,
-                cache,
-            );
+    }
 
-            // exclude v => forbid v and everything above it (keeps "lower set" property)
-            dfs(
-                in_set,
-                &forbidden.union(&successors_inclusive[minimal_element]),
-                universe,
-                lower_bound,
-                upper_bound,
-                successors_inclusive,
-                predecessors,
-                get_data,
-                recursive_functional,
-                cache,
-            );
+    /// Process splits until one has a part whose value is not cached yet, and return that part.
+    ///
+    /// Returns `None` once the bounds cover every split.
+    fn advance(
+        &mut self,
+        successors_inclusive: &[BitSet<B>],
+        cache: &HashMap<BitSet<B>, V>,
+    ) -> Option<BitSet<B>> {
+        while !self.lower_set.is_empty() {
+            let Some(&lower_set_value) = cache.get(&self.lower_set) else {
+                return Some(self.lower_set.clone());
+            };
+            if !lower_set_value.is_nan() {
+                let upper_set = self.elements.difference(&self.lower_set);
+                let Some(&upper_set_value) = cache.get(&upper_set) else {
+                    return Some(upper_set);
+                };
+                if !upper_set_value.is_nan() {
+                    let lowest = lower_set_value.min(upper_set_value);
+                    let highest = lower_set_value.max(upper_set_value);
+
+                    self.lower_bound = self.lower_bound.max(lowest);
+                    self.upper_bound = self.upper_bound.min(highest);
+                }
+            }
+            self.lower_set = next_lower_set(&self.elements, &self.lower_set, successors_inclusive);
         }
+        None
     }
 }
 
