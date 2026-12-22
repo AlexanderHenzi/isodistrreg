@@ -1727,7 +1727,7 @@ fn parse_config(
 /// Parameters
 /// ----------
 /// y : array_like
-///     Response values; the last broadcast axis is the regression axis.
+///     Finite response values; the last broadcast axis is the regression axis.
 /// X : array_like, optional
 ///     Order-defining covariates. A trailing axis of length ``d > 1`` triggers
 ///     the multidimensional case.
@@ -1750,9 +1750,9 @@ fn parse_config(
 /// ------
 /// ValueError
 ///     If shapes cannot be broadcast, if both `covariates` and `constraints`
-///     are given, if all weights of a regression are zero, or if independent
-///     regressions over the outer broadcast axes produce outputs of different
-///     lengths (see last example).
+///     are given, if `y` is not finite, if all weights of a regression are
+///     zero, or if independent regressions over the outer broadcast axes
+///     produce outputs of different lengths (see last example).
 ///
 /// Examples
 /// --------
@@ -1838,10 +1838,13 @@ fn isotonic_regression<'py>(
         // The regression runs over the last axis, so there has to be one.
         responses.insert_axis_inplace(Axis(0));
     }
-    // The core kernels assume comparable responses and non-negative weights: NaN panics
-    // in the pooling comparators, and a negative weight inside a positive-sum pool is
-    // silently folded into the weighted mean.
+    // The core kernels assume comparable responses and non-negative weights: NaN, which is
+    // also the mean of opposite infinities, panics in the pooling comparators, and a
+    // negative weight inside a positive-sum pool is silently folded into the weighted mean.
     ensure_no_nan("y", &responses.view())?;
+    if responses.iter().any(|v| v.is_infinite()) {
+        return Err(PyValueError::new_err("y must contain only finite values"));
+    }
     if let Some(w) = sample_weight.as_ref() {
         let w_arr = w.as_array();
         if w_arr.iter().any(|v| !v.is_finite() || *v < 0.0) {

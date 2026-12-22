@@ -251,3 +251,18 @@ def test_empty_input_gives_empty_output(y, order, expected_shape):
 def test_scalars_are_a_single_observation(order, weight):
     result = isotonic_regression(3.0, sample_weight=weight, **order)
     np.testing.assert_array_equal(result, [3.0], strict=True)
+
+
+@pytest.mark.parametrize("scheme", SCHEMES.values(), ids=SCHEMES)
+@pytest.mark.parametrize(
+    "y", [[np.inf, -np.inf, 1], [1, np.inf, -np.inf], [1, np.inf, 2], [-np.inf, 0, 1]]
+)
+def test_infinite_responses_are_rejected(scheme, y):
+    with pytest.raises(ValueError, match="y must contain only finite values"):
+        isotonic_regression(y, **scheme)
+
+
+def test_infinite_covariates_are_ordered():
+    np.testing.assert_array_equal(
+        isotonic_regression([3, 1, 2], X=[np.inf, -np.inf, 0]), [1, 2, 3]
+    )
