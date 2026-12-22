@@ -86,9 +86,11 @@ An object of class \code{"idrfit"} containing the following
   estimation.}
 
   \item{\code{diagnostic}}{diagnostics of the CDF estimation. For univariate
-  fits (total order) this is \code{list(epsilon = )}, a bound on the
-  precision of the CDF estimation (the maximal downwards-step in the CDF
-  that has been detected). For multivariate fits (partial order) this is
+  fits (total order) this is \code{list(epsilon = )}, the size of the
+  round-off to expect in single-precision sums of the weights. It is
+  proportional to the total weight, where equal weights count as 1. The
+  estimation does not use it, and it does not measure an error of the
+  estimated CDFs. For multivariate fits (partial order) this is
   \code{list(precision = , convergence_fraction = )}, where
   \code{convergence_fraction} is the fraction of CDF estimations that
   converged before hitting the iteration limit \code{max_iter}. Decrease the
