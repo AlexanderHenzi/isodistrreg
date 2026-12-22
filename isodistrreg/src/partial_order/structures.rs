@@ -351,7 +351,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
 
         match y_observed {
             None => Ok(uncensored_case(covariate_order)),
-            Some(indicators) if indicators.iter().all(|&b| b) => {
+            Some(indicators) if !has_censoring(indicators, sample_weight) => {
                 Ok(uncensored_case(covariate_order))
             }
             Some(indicators) => match response_order {
@@ -419,9 +419,7 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                         Ok(output)
                     }
                 }
-                StochasticOrder::HazardRateOrder => Err(Error::NotImplemented(
-                    "censoring is not supported with partially ordered covariates under the hazard order constraint",
-                )),
+                StochasticOrder::HazardRateOrder => Err(censored_hazard_rate_order_error()),
             },
         }
     }
@@ -483,6 +481,24 @@ impl<X: Float, Y: Float> Fit<X, Y> {
             workspace,
         )
     }
+}
+
+/// Whether a fit has to account for censoring. Zero-weight observations are dropped during
+/// preprocessing, and their censoring flag with them.
+pub(crate) fn has_censoring<W: Float>(y_observed: &[bool], sample_weight: Option<&[W]>) -> bool {
+    match sample_weight {
+        None => y_observed.iter().any(|&observed| !observed),
+        Some(weight) => y_observed
+            .iter()
+            .zip(weight)
+            .any(|(&observed, &w)| !observed && w > W::zero()),
+    }
+}
+
+pub(crate) fn censored_hazard_rate_order_error() -> Error {
+    Error::NotImplemented(
+        "censoring is not supported with partially ordered covariates under the hazard order constraint",
+    )
 }
 
 /// Describes which groups of columns (i.e., dimensions of our covariate) are interchangeable and

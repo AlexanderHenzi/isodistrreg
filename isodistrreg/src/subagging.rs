@@ -374,12 +374,16 @@ impl<const STEPS: usize> ProgressTracker for MultiTracker<'_, STEPS> {
 /// they treat their subsamples.
 trait Member: IsotonicDistributionalRegressionFit {
     /// The checks that a fit runs on its data. Returns the number of observations.
+    ///
+    /// Running all of them on the full data keeps the outcome from depending on which
+    /// observations end up in a subsample.
     fn validate<W: crate::Float>(
         x: &[Self::X],
         y: &[Self::Y],
         y_observed: Option<&[bool]>,
         weight: Option<&[W]>,
         covariate_order: &Self::CovariateOrder,
+        response_order: StochasticOrder,
     ) -> Result<usize, Error>;
 
     /// Whether an observation of this weight takes part in the fit.
@@ -393,6 +397,7 @@ impl<X: crate::Float, Y: crate::Float> Member for total_order::Fit<X, Y> {
         y_observed: Option<&[bool]>,
         weight: Option<&[W]>,
         _covariate_order: &Self::CovariateOrder,
+        _response_order: StochasticOrder,
     ) -> Result<usize, Error> {
         validate(x.as_chunks::<1>().0, y, y_observed, weight)
     }
@@ -410,8 +415,17 @@ impl<X: crate::Float, Y: crate::Float> Member for partial_order::Fit<X, Y> {
         y_observed: Option<&[bool]>,
         weight: Option<&[W]>,
         covariate_order: &Self::CovariateOrder,
+        response_order: StochasticOrder,
     ) -> Result<usize, Error> {
-        partial_order::validate(x, y, y_observed, weight, covariate_order)
+        let n = partial_order::validate(x, y, y_observed, weight, covariate_order)?;
+        match response_order {
+            StochasticOrder::HazardRateOrder
+                if y_observed.is_some_and(|o| partial_order::has_censoring(o, weight)) =>
+            {
+                Err(partial_order::censored_hazard_rate_order_error())
+            }
+            _ => Ok(n),
+        }
     }
 
     fn has_mass<W: crate::Float>(weight: W) -> bool {
@@ -447,7 +461,8 @@ macro_rules! impl_idr_fit_for {
                 config: Self::Config,
                 progress: &dyn ProgressTracker,
             ) -> Result<Self, Error> {
-                let n = <$inner>::validate(x, y, y_observed, weight, &covariate_order)?;
+                let n =
+                    <$inner>::validate(x, y, y_observed, weight, &covariate_order, response_order)?;
                 let dimension = x.len() / n;
 
                 let (config, base_config) = config;
@@ -1307,6 +1322,66 @@ mod test {
             Err(crate::Error::SubaggingParameterInconsistency(_))
         ));
         assert!(fit(&weight, config(4, true)).is_ok());
+    }
+
+    /// Censoring under the hazard rate order is unsupported for partially ordered
+    /// covariates. That is decided on the full data and not on the rows a subsample
+    /// happens to contain, and a censored row without weight does not count.
+    #[test]
+    fn partial_order_censored_hazard_is_rejected_for_every_seed() {
+        let n = 12;
+        let x: Vec<f64> = (0..n).flat_map(|i| [f64::from(i), f64::from(i)]).collect();
+        let y: Vec<f64> = (0..n).map(|i| f64::from(i * 5 % 12)).collect();
+        let observed: Vec<bool> = (0..n).map(|i| i != 0).collect();
+        let run = |first_weight: f64, order, config: Config| {
+            let mut weight = vec![1.0; n as usize];
+            weight[0] = first_weight;
+            Fit::<partial_order::Fit<f64, f64>>::fit(
+                &x,
+                &y,
+                Some(&observed),
+                Some(&weight),
+                CovariateGroups::empty(2),
+                order,
+                false,
+                (config, Default::default()),
+                &crate::NoProgress,
+            )
+        };
+        let subagged = |seed| Config::new(1, 6, false, Some(seed), 1);
+        for seed in 0..8 {
+            assert!(matches!(
+                run(1.0, StochasticOrder::HazardRateOrder, subagged(seed)),
+                Err(crate::Error::NotImplemented(_))
+            ));
+            assert!(run(0.0, StochasticOrder::HazardRateOrder, subagged(seed)).is_ok());
+        }
+        assert!(matches!(
+            run(1.0, StochasticOrder::HazardRateOrder, Config::disable(12)),
+            Err(crate::Error::NotImplemented(_))
+        ));
+
+        // The flag of a row without weight does not select the censored solver either.
+        for order in [
+            StochasticOrder::HazardRateOrder,
+            StochasticOrder::StochasticDominance,
+        ] {
+            let fit = run(0.0, order, Config::disable(12)).unwrap();
+            let without_row = Fit::<partial_order::Fit<f64, f64>>::fit::<f64>(
+                &x[2..],
+                &y[1..],
+                None,
+                None,
+                CovariateGroups::empty(2),
+                order,
+                false,
+                (Config::disable(11), Default::default()),
+                &crate::NoProgress,
+            )
+            .unwrap();
+            assert_eq!(fit.thresholds, without_row.thresholds);
+            assert_eq!(fit.fits[0].cdfs, without_row.fits[0].cdfs);
+        }
     }
 
     #[test]
