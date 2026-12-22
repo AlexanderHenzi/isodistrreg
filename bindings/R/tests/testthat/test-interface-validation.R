@@ -154,6 +154,31 @@ test_that("isotonic_regression validates input and accepts integer vectors", {
   )
 })
 
+test_that("print of a fit counts the distinct CDFs, not the observations", {
+  y <- c(1, 2, 3, 4)
+  n_printed <- function(...) {
+    fit <- idr(y, ..., progress = FALSE)
+    line <- grep("CDFs estimated", capture.output(print(fit)), value = TRUE)
+    as.numeric(sub(".*: ", "", line))
+  }
+  expect_equal(n_printed(data.frame(a = c(1, 1, 1, 1))), 1)
+  expect_equal(n_printed(data.frame(a = c(1, 2, 2, 3))), 3)
+  # Zero-weight observations are dropped from the fit.
+  expect_equal(
+    n_printed(data.frame(a = c(1, 2, 2, 3)), weights = c(0, 1, 1, 1)),
+    2
+  )
+  # The first two rows are permutations of each other, thus equal under "sd".
+  X <- data.frame(a = c(1, 2, 3, 4), b = c(2, 1, 5, 6))
+  expect_equal(n_printed(X), 4)
+  expect_equal(n_printed(X, orders = c(sd = 1)), 3)
+
+  # A fit that an earlier version saved does not contain the number.
+  fit <- idr(y, X, progress = FALSE)
+  fit$n_cdfs <- NULL
+  expect_false(any(grepl("CDFs estimated", capture.output(print(fit)))))
+})
+
 test_that("infinite and too large counts are rejected with a clear message", {
   y <- c(2, 1, 4, 3)
   X <- data.frame(a = as.double(1:4), b = y)

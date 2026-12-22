@@ -140,6 +140,8 @@ IDR$quantile <- function(X, probability) .Call(wrap__IDR__quantile, self, X, pro
 
 IDR$dimension <- function() .Call(wrap__IDR__dimension, self)
 
+IDR$n_cdfs <- function() .Call(wrap__IDR__n_cdfs, self)
+
 IDR$thresholds <- function() .Call(wrap__IDR__thresholds, self)
 
 IDR$diagnostic <- function() .Call(wrap__IDR__diagnostic, self)

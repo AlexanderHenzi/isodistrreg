@@ -311,6 +311,20 @@ impl IDR {
         }
     }
 
+    fn n_cdfs(&self) -> usize {
+        // Counted in the member fits: these merge the covariates that the partial order does
+        // not distinguish, which the aggregate keeps apart.
+        match self {
+            IDR::Partial(subagging::Fit { fits, .. }) => fits
+                .iter()
+                .map(|fit| fit.covariates.len() / fit.covariate_groups.dimension)
+                .sum(),
+            IDR::Total(subagging::Fit { fits, .. }) => {
+                fits.iter().map(|fit| fit.covariates.len()).sum()
+            }
+        }
+    }
+
     fn thresholds(&self) -> &[f64] {
         match self {
             IDR::Partial(fit) => &fit.thresholds,

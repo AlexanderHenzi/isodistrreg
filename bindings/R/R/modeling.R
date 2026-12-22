@@ -100,6 +100,10 @@
 #'   \code{i}th row corresponds to the estimated conditional distribution of the
 #'   response given the covariates values in \code{X[i,]}.}
 #'
+#'   \item{\code{n_cdfs}}{the number of distinct covariate values, that is, of
+#'   conditional CDFs that were estimated. Observations with zero weight do not
+#'   count, and neither do rows that are equivalent in the partial order.}
+#'
 #'   \item{\code{weights}}{the observation weights as provided (\code{NULL} if
 #'   none were given).}
 #'
@@ -219,6 +223,7 @@ idr <- function(y,
       X = inputs$X,
       # takes care of duplicate obs as opposed to simply taking the backing cdfs
       cdf = external_ptr$cdf(inputs$X_formatted),
+      n_cdfs = external_ptr$n_cdfs(),
       weights = inputs$weights,
       response_unique = external_ptr$thresholds(),
       groups = inputs$groups,
@@ -715,7 +720,10 @@ print.idrfit <- function(x, ...) {
   cat(paste("IDR fit with", kind, "\n"))
 
   nr_thresholds <- length(x$response_unique)
-  cat(paste("CDFs estimated:", length(x$cdf) / nr_thresholds, "\n"))
+  # Fits saved by isodistrreg 0.6.2 or earlier have no 'n_cdfs'.
+  if (!is.null(x$n_cdfs)) {
+    cat(paste("CDFs estimated:", x$n_cdfs, "\n"))
+  }
   cat(paste("Thresholds for estimation:", nr_thresholds, "\n"))
 
   if (kind == "partial order") {

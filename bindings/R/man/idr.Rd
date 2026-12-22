@@ -71,6 +71,10 @@ An object of class \code{"idrfit"} containing the following
   \code{i}th row corresponds to the estimated conditional distribution of the
   response given the covariates values in \code{X[i,]}.}
 
+  \item{\code{n_cdfs}}{the number of distinct covariate values, that is, of
+  conditional CDFs that were estimated. Observations with zero weight do not
+  count, and neither do rows that are equivalent in the partial order.}
+
   \item{\code{weights}}{the observation weights as provided (\code{NULL} if
   none were given).}
 
