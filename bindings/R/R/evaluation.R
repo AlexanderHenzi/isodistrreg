@@ -447,7 +447,10 @@ crps.idr <- function(predictions, y) {
   scores <- vapply(
     seq_len(n),
     function(i) {
-      2 * sum(w[i, ] * ((y[i] < p) - cdfs[i, ] + 0.5 * w[i, ]) * (p - y[i]))
+      # Points without mass contribute nothing, also at an infinite distance.
+      k <- w[i, ] != 0
+      wi <- w[i, k]
+      2 * sum(wi * ((y[i] < p[k]) - cdfs[i, k] + 0.5 * wi) * (p[k] - y[i]))
     },
     numeric(1)
   )

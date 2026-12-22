@@ -67,3 +67,15 @@ test_that("crps is infinite for predictions without jump points", {
   expect_equal(crps(pred, 1), c(Inf, Inf))
   expect_equal(crps(pred, c(NA, 1)), c(NA, Inf))
 })
+
+test_that("crps handles infinite observations and grid points", {
+  y <- c(2, 1, 4, 3)
+  X <- data.frame(x = as.double(1:4))
+  pred <- predict(idr(y, X, progress = FALSE))
+  expect_equal(crps(pred, c(Inf, -Inf, Inf, -Inf)), rep(Inf, 4))
+
+  bag <- function(grid) {
+    idrbag(y, X, b = 3, p = 0.5, seed = 1, grid = grid, progress = FALSE)
+  }
+  expect_equal(crps(bag(c(-Inf, 1:4, Inf)), 2), crps(bag(1:4), 2))
+})
