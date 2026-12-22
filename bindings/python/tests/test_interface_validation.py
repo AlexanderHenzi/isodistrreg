@@ -252,6 +252,97 @@ def test_structured_y_with_temporal_time_field_is_rejected_with_a_hint():
         IDR(y, [1.0, 2.0])
 
 
+THREE = [1.0, 2.0, 3.0]
+
+# Every argument that must be 1-D, by its name, as a function of three values for it.
+ONE_DIMENSIONAL_ARGUMENTS = {
+    "IDR y": lambda v: IDR(v, THREE),
+    "IDR sample_weight": lambda v: IDR(THREE, THREE, sample_weight=v),
+    "IDR y_observed": lambda v: IDR(THREE, THREE, y_observed=v),
+    "cdf_grid X": lambda v: IDR(THREE, THREE).cdf_grid(v, THREE),
+    "cdf_grid y": lambda v: IDR(THREE, THREE).cdf_grid(THREE, v),
+    "from_cdfs y": lambda v: IDR.from_cdfs(np.ones((1, 3)), [1.0], v),
+    "from_cdfs global_cdf": lambda v: IDR.from_cdfs(
+        np.ones((1, 3)), [[1.0, 1.0]], THREE, global_cdf=v
+    ),
+    "kaplan_meier y": lambda v: kaplan_meier(v, [1, 1, 1]),
+    "kaplan_meier y_observed": lambda v: kaplan_meier(THREE, v),
+    "kaplan_meier weight": lambda v: kaplan_meier(THREE, [1, 1, 1], v),
+    "fit_park x": lambda v: fit_park(v, THREE, [1, 1, 1]),
+    "fit_park y": lambda v: fit_park(THREE, v, [1, 1, 1]),
+    "fit_park y_observed": lambda v: fit_park(THREE, THREE, v),
+    "fit_park centers": lambda v: fit_park(THREE, THREE, [1, 1, 1], centers=v),
+}
+
+ARRAY_ARGUMENTS = ONE_DIMENSIONAL_ARGUMENTS | {
+    "IDR X": lambda v: IDR(THREE, v),
+    "predict X": lambda v: IDR(THREE, THREE).predict(v),
+    "cdf X": lambda v: IDR(THREE, THREE).cdf(v),
+    "cdf_at X": lambda v: IDR(THREE, THREE).cdf_at(v, 2.0),
+    "cdf_at y": lambda v: IDR(THREE, THREE).cdf_at(2.0, v),
+    "quantile X": lambda v: IDR(THREE, THREE).quantile(v, 0.5),
+    "quantile q": lambda v: IDR(THREE, THREE).quantile(2.0, v),
+    "from_cdfs X": lambda v: IDR.from_cdfs(np.ones((3, 1)), v, [1.0]),
+    "isotonic_regression y": lambda v: isotonic_regression(v),
+    "isotonic_regression X": lambda v: isotonic_regression(THREE, X=v),
+    "isotonic_regression sample_weight": lambda v: isotonic_regression(
+        THREE, sample_weight=v
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "argument, call",
+    ONE_DIMENSIONAL_ARGUMENTS.items(),
+    ids=ONE_DIMENSIONAL_ARGUMENTS,
+)
+class TestOneDimensionalArguments:
+    def test_dataframe_is_not_read_by_its_labels(self, argument, call):
+        # Iterating a DataFrame gives its column labels, 0, 1 and 2 here.
+        pd = pytest.importorskip("pandas")
+        with pytest.raises(ValueError, match="dimension"):
+            call(pd.DataFrame(np.ones((3, 3))))
+
+
+@pytest.mark.parametrize("call", ARRAY_ARGUMENTS.values(), ids=ARRAY_ARGUMENTS)
+@pytest.mark.parametrize("convert", [list, np.array])
+def test_complex_numbers_are_rejected(call, convert):
+    with pytest.raises((TypeError, ValueError), match="complex|0/1 numeric|dtype"):
+        call(convert([1 + 5j, 2.0, 3.0]))
+
+
+class TestMaskedArrays:
+    @pytest.mark.parametrize("call", ARRAY_ARGUMENTS.values(), ids=ARRAY_ARGUMENTS)
+    @pytest.mark.parametrize("dtype", [np.float64, np.float32, np.int64])
+    def test_masked_values_are_rejected(self, call, dtype):
+        values = np.ma.masked_equal(np.array([1, 0, 1], dtype), 0)
+        with pytest.raises(ValueError, match="masked"):
+            call(values)
+
+    def test_masked_time_field_of_structured_y_is_rejected(self):
+        y = np.ma.array(
+            [(1.0, True), (2.0, True), (3.0, False)],
+            mask=[(False, False), (True, False), (False, False)],
+            dtype=[("time", "f8"), ("event", "?")],
+        )
+        for call in (lambda: IDR(y, THREE), lambda: kaplan_meier(y)):
+            with pytest.raises(ValueError, match="masked"):
+                call()
+
+    def test_masked_array_without_masked_values_is_accepted(self):
+        y = np.array([3.0, 1.0, 2.0])
+        weight = np.array([1, 2, 3])
+        masked_y, masked_weight = np.ma.array(y), np.ma.array(weight, mask=[False] * 3)
+        np.testing.assert_array_equal(
+            IDR(masked_y, THREE, sample_weight=masked_weight).cdf(THREE),
+            IDR(y, THREE, sample_weight=weight).cdf(THREE),
+        )
+        np.testing.assert_array_equal(
+            isotonic_regression(masked_y, sample_weight=masked_weight),
+            isotonic_regression(y, sample_weight=weight),
+        )
+
+
 class TestSubsampleSizeDefaults:
     def _data(self):
         rng = np.random.default_rng(42)

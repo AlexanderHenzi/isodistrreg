@@ -21,14 +21,15 @@ use numpy::ndarray::{
 };
 use numpy::ndarray::{Ix1, Ix2};
 use numpy::{
-    AllowTypeChange, Element, IntoPyArray, IxDyn, PyArray, PyArray1, PyArray2, PyArrayDescrMethods,
-    PyArrayDyn, PyArrayLike, PyArrayMethods, PyReadonlyArray, PyReadonlyArrayDyn, PyUntypedArray,
+    Element, IntoPyArray, IxDyn, PyArray, PyArray1, PyArray2, PyArrayDescr, PyArrayDescrMethods,
+    PyArrayDyn, PyArrayMethods, PyReadonlyArray, PyReadonlyArrayDyn, PyUntypedArray,
     PyUntypedArrayMethods, dtype,
 };
 use pyo3::basic::CompareOp;
-use pyo3::exceptions::{PyException, PyValueError};
+use pyo3::exceptions::{PyException, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyTuple, PyType};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -389,11 +390,7 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
     x: Bound<'_, PyAny>,
     y: Bound<'_, PyAny>,
     global_cdf: Option<AlignedArray1<f32>>,
-) -> PyResult<Fit<X, Y>>
-where
-    for<'a, 'py> Vec<X>: pyo3::FromPyObject<'a, 'py>,
-    for<'a, 'py> Vec<Y>: pyo3::FromPyObject<'a, 'py>,
-{
+) -> PyResult<Fit<X, Y>> {
     let x: AlignedArrayDyn<X> = x.extract()?;
     let y: AlignedArray1<Y> = y.extract()?;
     let covariates = parse_covariates(&x)?;
@@ -701,12 +698,7 @@ fn fit_typed<X: Float + Element, Y: Float + Element, W: Float + Element>(
     seed: Option<u64>,
     n_jobs: usize,
     progress_bar: Option<&KdamProgress>,
-) -> PyResult<Fit<X, Y>>
-where
-    for<'a, 'py> Vec<X>: pyo3::FromPyObject<'a, 'py>,
-    for<'a, 'py> Vec<Y>: pyo3::FromPyObject<'a, 'py>,
-    for<'a, 'py> Vec<W>: pyo3::FromPyObject<'a, 'py>,
-{
+) -> PyResult<Fit<X, Y>> {
     let y: AlignedArray1<Y> = y.extract()?;
     let x: AlignedArrayDyn<X> = x.extract()?;
     let sample_weight: Option<AlignedArray1<W>> = sample_weight.map(|s| s.extract()).transpose()?;
@@ -2167,6 +2159,25 @@ fn readonly_aligned<'py, T: Element, D: Dimension>(
     Ok(copy.try_readonly()?)
 }
 
+/// Reject a masked array in which something is masked.
+///
+/// Masked elements are missing values, but the conversion to a plain array drops the mask
+/// and keeps the values below it, typically a fill value such as -9999.
+fn reject_masked(ob: &Bound<'_, PyAny>) -> PyResult<()> {
+    // `MaskedArray` is a subclass of `ndarray`.
+    if ob.cast::<PyUntypedArray>().is_err() {
+        return Ok(());
+    }
+    let ma = ob.py().import("numpy")?.getattr("ma")?;
+    if ma.call_method1("is_masked", (ob,))?.is_truthy()? {
+        return Err(PyValueError::new_err(
+            "masked values are not supported; drop or fill them first, e.g. with \
+             `np.ma.compressed` or `np.ma.filled`",
+        ));
+    }
+    Ok(())
+}
+
 /// Reject `datetime64` and `timedelta64` input.
 ///
 /// NumPy's forced cast would turn either into raw unit counts — `[ns]` values around
@@ -2192,13 +2203,37 @@ fn reject_temporal(ob: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
+/// `numpy.asarray(ob, dtype)`, where NumPy chooses the dtype if it is `None`.
+fn asarray<'py>(
+    ob: &Bound<'py, PyAny>,
+    dtype: Option<Bound<'py, PyArrayDescr>>,
+) -> PyResult<Bound<'py, PyUntypedArray>> {
+    static ASARRAY: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+    let asarray = ASARRAY.import(ob.py(), "numpy", "asarray")?;
+    Ok(asarray.call1((ob, dtype))?.cast_into()?)
+}
+
+/// The NumPy array that `numpy.asarray` makes of an array-like argument, at a dtype of
+/// NumPy's choice, after rejecting what a cast to numbers would misread.
+fn to_ndarray<'py>(ob: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyUntypedArray>> {
+    reject_temporal(ob)?;
+    if let Ok(array) = ob.cast_exact::<PyUntypedArray>() {
+        return Ok(array.clone());
+    }
+    reject_masked(ob)?;
+    asarray(ob, None)
+}
+
 /// A NumPy array argument in the one memory layout the extension works with.
 ///
-/// Extracts like `PyArrayLike<T, D, AllowTypeChange>` — lists and arrays of another dtype
-/// are converted with NumPy's `asarray` — and then guarantees native byte order, element
-/// alignment and C-contiguity through [`readonly_aligned`]. Every array argument of the
-/// extension is received as this type, so no code path can hand ndarray an unaligned
-/// pointer, and none sees memory in any order but row-major.
+/// Extracts array-likes through [`to_ndarray`], casts them to `T` as NumPy does, and then
+/// guarantees native byte order, element alignment and C-contiguity through
+/// [`readonly_aligned`]. Every array argument of the extension is received as this type,
+/// so no code path can hand ndarray an unaligned pointer, and none sees memory in any
+/// order but row-major.
+///
+/// Not `PyArrayLike<T, D, AllowTypeChange>`: for a 1-D target that iterates the argument
+/// before it tries NumPy, and iterating a `DataFrame` yields its column labels.
 #[repr(transparent)]
 struct AlignedArray<'py, T: Element, D: Dimension>(PyReadonlyArray<'py, T, D>);
 
@@ -2214,18 +2249,33 @@ impl<'py, T: Element, D: Dimension> Deref for AlignedArray<'py, T, D> {
     }
 }
 
-impl<'a, 'py, T, D> FromPyObject<'a, 'py> for AlignedArray<'py, T, D>
+impl<'py, T, D> FromPyObject<'_, 'py> for AlignedArray<'py, T, D>
 where
     T: Element + 'py,
     D: Dimension + 'py,
-    Vec<T>: FromPyObject<'a, 'py>,
 {
     type Error = PyErr;
 
-    fn extract(ob: Borrowed<'a, 'py, PyAny>) -> PyResult<Self> {
-        reject_temporal(&ob)?;
-        let array: PyArrayLike<'py, T, D, AllowTypeChange> = ob.extract()?;
-        Ok(Self(readonly_aligned(&array)?))
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        let array = to_ndarray(&ob)?;
+        if array.dtype().kind() == b'c' {
+            // The cast would drop the imaginary parts, with no more than a warning.
+            return Err(PyTypeError::new_err("complex numbers are not supported"));
+        }
+        if let Some(expected) = D::NDIM
+            && array.ndim() != expected
+        {
+            return Err(PyValueError::new_err(format!(
+                "expected a {expected}-dimensional array, got an array with {} dimensions",
+                array.ndim(),
+            )));
+        }
+        let array = array.into_any();
+        if let Ok(array) = array.cast::<PyArray<T, D>>() {
+            return Ok(Self(readonly_aligned(array)?));
+        }
+        let array = asarray(&array, Some(T::get_dtype(ob.py())))?;
+        Ok(Self(readonly_aligned(&array.extract()?)?))
     }
 }
 
@@ -2383,12 +2433,8 @@ fn kaplan_meier_jumps<T: TimeValue>(
 fn extract_event_indicator<'py>(
     y_observed: &Bound<'py, PyAny>,
 ) -> PyResult<AlignedArray1<'py, bool>> {
-    let py = y_observed.py();
-    let array: Bound<'py, PyAny> = py
-        .import("numpy")?
-        .getattr("asarray")?
-        .call1((y_observed,))?;
-    match array.cast::<PyUntypedArray>()?.dtype().kind() {
+    let array = to_ndarray(y_observed)?;
+    match array.dtype().kind() {
         // Any nonzero byte is True to NumPy, and `.view(bool)` or `np.frombuffer` can put
         // one other than 1 in the buffer. A Rust `bool` must be 0 or 1, so compare the
         // bytes instead of borrowing them.
@@ -2547,20 +2593,15 @@ fn kaplan_meier<'py>(
 
     // Normalize the input into a numpy array without coercing its dtype, so
     // the returned event-time array can match the dtype of `y`.
-    let numpy_asarray = py.import("numpy")?.getattr("asarray")?;
-    let y_array: Bound<'py, PyAny> = numpy_asarray.call1((&y,))?;
+    let y_array = to_ndarray(&y)?;
     reject_temporal(&y_array)?;
-
-    let (y_dtype, n) = {
-        let untyped = y_array.cast::<PyUntypedArray>()?;
-        if untyped.ndim() != 1 {
-            return Err(PyValueError::new_err(format!(
-                "y should be 1-dimensional, got an array with {} dimensions",
-                untyped.ndim(),
-            )));
-        }
-        (untyped.dtype(), untyped.len())
-    };
+    if y_array.ndim() != 1 {
+        return Err(PyValueError::new_err(format!(
+            "y should be 1-dimensional, got an array with {} dimensions",
+            y_array.ndim(),
+        )));
+    }
+    let (y_dtype, n) = (y_array.dtype(), y_array.len());
     if y_dtype.is_equiv_to(&dtype::<f64>(py)) || y_dtype.is_equiv_to(&dtype::<f32>(py)) {
         // NaN is not a meaningful event time; the sort below would silently
         // place it last and emit it as a jump.
@@ -2590,11 +2631,11 @@ fn kaplan_meier<'py>(
 
     fn run<'py, T: TimeValue>(
         py: Python<'py>,
-        y_array: Bound<'py, PyAny>,
+        y_array: Bound<'py, PyUntypedArray>,
         y_observed: ArrayView1<'_, bool>,
         weight: Option<ArrayView1<'_, f64>>,
     ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyArray1<f64>>)> {
-        let typed: Bound<'py, PyArray1<T>> = y_array.cast_into()?;
+        let typed: Bound<'py, PyArray1<T>> = y_array.into_any().cast_into()?;
         let readonly = readonly_aligned(&typed)?;
         let jumps = kaplan_meier_jumps::<T>(readonly.as_array(), y_observed, weight);
         let (times, survival): (Vec<T>, Vec<f64>) = jumps.into_iter().unzip();
