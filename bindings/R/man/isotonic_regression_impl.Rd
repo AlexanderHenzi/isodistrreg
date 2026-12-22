@@ -16,7 +16,8 @@ isotonic_regression_impl(y, X = NULL, weights = NULL, decreasing = FALSE)
 \item{decreasing}{Bool indicating direction (default FALSE is increasing, TRUE is decreasing).}
 }
 \value{
-Numeric vector of isotonic fitted means.
+Numeric vector of isotonic fitted means: one per distinct covariate value in
+  increasing order of the covariate, or one per response if `X` is NULL.
 }
 \description{
 Internal method that is used by R code to pass into Rust code.

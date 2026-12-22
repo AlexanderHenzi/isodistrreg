@@ -90,7 +90,8 @@ plain_survival_isotonic_distributional_regression_threshold <- function(threshol
 #' @param X Double vector of covariate values, or NULL if responses are pre-sorted.
 #' @param weights Double vector of non-negative weights, or NULL for equal weights.
 #' @param decreasing Bool indicating direction (default FALSE is increasing, TRUE is decreasing).
-#' @returns Numeric vector of isotonic fitted means.
+#' @returns Numeric vector of isotonic fitted means: one per distinct covariate value in
+#'   increasing order of the covariate, or one per response if `X` is NULL.
 isotonic_regression_impl <- function(y, X = NULL, weights = NULL, decreasing = FALSE) .Call(wrap__isotonic_regression_impl, y, X, weights, decreasing)
 
 #'

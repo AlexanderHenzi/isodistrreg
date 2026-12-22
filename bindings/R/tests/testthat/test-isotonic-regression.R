@@ -50,3 +50,26 @@ test_that("isotonic_regression single element", {
   result <- isotonic_regression(c(42), X = c(1))
   expect_equal(result, 42)
 })
+
+test_that("isotonic_regression returns one mean per observation, in order", {
+  # Unsorted covariates
+  expect_equal(
+    isotonic_regression(c(30, 10, 20), X = c(3, 1, 2)),
+    c(30, 10, 20)
+  )
+  # Tied covariates
+  expect_equal(isotonic_regression(c(4, 3, 2), X = c(2, 1, 1)), c(4, 2.5, 2.5))
+  expect_equal(
+    isotonic_regression(c(3, 1, 2, 9), X = c(2, 1, 2, 1), decreasing = TRUE),
+    c(2.5, 5, 2.5, 5)
+  )
+  # An observation without weight still gets the mean at its covariate.
+  expect_equal(
+    isotonic_regression(
+      c(4, 6, 3, 2),
+      X = c(2, 2, 1, 1),
+      weights = c(1, 0, 1, 3)
+    ),
+    c(4, 4, 2.25, 2.25)
+  )
+})

@@ -19,7 +19,8 @@ of which must be positive, or \code{NULL} for equal weights.}
 \code{FALSE} is increasing, \code{TRUE} is decreasing).}
 }
 \value{
-Numeric vector of isotonic fitted means, one per observation.
+Numeric vector of isotonic fitted means, one per observation and in
+  the order of \code{y}. Observations with the same covariate share a value.
 }
 \description{
 Computes isotonic mean regression for numeric responses. When
@@ -30,6 +31,7 @@ Computes isotonic mean regression for numeric responses. When
 \examples{
 isotonic_regression(c(2, 3, 1, 4, 5), X = 1:5)
 isotonic_regression(c(3, 2, 4, 1), X = 1:4, weights = c(1, 2, 1, 1))
+isotonic_regression(c(30, 10, 25, 20), X = c(3, 1, 3, 2))
 isotonic_regression(sort(c(3, 1, 2, 5)))
 isotonic_regression(sort(c(2, 1, 3)), weights = c(1, 2, 1))
 

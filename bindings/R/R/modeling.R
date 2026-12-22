@@ -678,11 +678,13 @@ print.idrfit <- function(x, ...) {
 #' @param decreasing whether the fit is decreasing in the covariate (default
 #'   \code{FALSE} is increasing, \code{TRUE} is decreasing).
 #'
-#' @return Numeric vector of isotonic fitted means, one per observation.
+#' @return Numeric vector of isotonic fitted means, one per observation and in
+#'   the order of \code{y}. Observations with the same covariate share a value.
 #'
 #' @examples
 #' isotonic_regression(c(2, 3, 1, 4, 5), X = 1:5)
 #' isotonic_regression(c(3, 2, 4, 1), X = 1:4, weights = c(1, 2, 1, 1))
+#' isotonic_regression(c(30, 10, 25, 20), X = c(3, 1, 3, 2))
 #' isotonic_regression(sort(c(3, 1, 2, 5)))
 #' isotonic_regression(sort(c(2, 1, 3)), weights = c(1, 2, 1))
 #'
@@ -730,7 +732,12 @@ isotonic_regression <- function(y, X = NULL, weights = NULL,
     stop("'decreasing' must be TRUE or FALSE")
   }
 
-  isotonic_regression_impl(y, X, weights, decreasing)
+  fit <- isotonic_regression_impl(y, X, weights, decreasing)
+  if (!is.null(X)) {
+    # One value per distinct covariate, sorted: map back to the observations.
+    fit <- fit[match(X, sort(unique(X)))]
+  }
+  fit
 }
 
 #' Helper to warn once per session
