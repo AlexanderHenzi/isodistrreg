@@ -125,7 +125,7 @@ impl IDR {
             seed.into_option().map(|s| s as u64),
             n_jobs.into_option().unwrap_or(1),
         )
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{e}"));
 
         let mut solver_settings = partial_order::SolverSettings::default();
         if let Some(user_settings) = settings.into_option() {

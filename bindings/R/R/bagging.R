@@ -22,7 +22,11 @@
 #'   \code{"linear"} is supplied). Only linear is supported for single variate,
 #'   multivariate uses midpoint.
 #' @param b number of (su)bagging samples.
-#' @param p size of (su)bagging samples relative to training data.
+#' @param p size of (su)bagging samples relative to training data, a number in
+#'   (0, 1). It refers to the \code{n} observations with positive weight, as the
+#'   others are never drawn. When sampling without replacement with
+#'   \code{b > 1}, \code{ceiling(n * p)} must be less than \code{n}, since every
+#'   sample would otherwise be the full training data.
 #' @param replace draw samples with (\code{TRUE}, \code{1}) or without
 #'     (\code{FALSE}, \code{0}) replacement?
 #' @param grid grid on which the predictive CDFs are evaluated. Default are
@@ -36,10 +40,10 @@
 #'
 #' @details
 #' This function draws \code{b} times a random subsample of size
-#' \code{ceiling(nrow(X)*p)}) from the training data, fits IDR to each
-#' subsample, computes predictions for the new data supplied in \code{newdata},
-#' and averages the predictions derived from the \code{b} subsamples. There are
-#' no default values for \code{b} and \code{p}.
+#' \code{ceiling(n * p)} from the \code{n} training observations with positive
+#' weight, fits IDR to each subsample, computes predictions for the new data
+#' supplied in \code{newdata}, and averages the predictions derived from the
+#' \code{b} subsamples. There are no default values for \code{b} and \code{p}.
 #'
 #' @return
 #' A list of predictions, see \code{\link{predict.idrfit}}.
@@ -102,6 +106,14 @@ idrbag <- function(y,
   }
   if (!isTRUE(progress) && !isFALSE(progress)) {
     stop("'progress' must be TRUE/FALSE or 1/0")
+  }
+  n_drawable <- nrow(X)
+  if (!is.null(inputs$weights)) n_drawable <- sum(inputs$weights > 0)
+  if (!replace && b > 1 && ceiling(n_drawable * p) >= n_drawable) {
+    stop(
+      "'p' is too large: without replacement, every sample would be the full ",
+      "training data"
+    )
   }
   # Fail fast on invalid prediction inputs before spending time on the fit;
   # the full checks (including name-based column matching and ordered factor

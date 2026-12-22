@@ -35,3 +35,31 @@ test_that("idrbag() seed produces identical results across calls", {
   fit2 <- do.call(idrbag, args)
   expect_identical(fit1$cdf, fit2$cdf)
 })
+
+test_that("idrbag() measures p against the observations it can draw", {
+  y <- c(2, 1, 4, 3, 6, 5, 8, 7)
+  X <- data.frame(x = as.double(1:8))
+  # A sample is smaller than the 8 observations, but not than the 3 with weight.
+  expect_error(
+    idrbag(
+      y, X,
+      weights = c(1, 1, 1, 0, 0, 0, 0, 0), b = 10, p = 0.7, progress = FALSE
+    ),
+    "'p' is too large"
+  )
+})
+
+test_that("idrbag() rejects full-size samples without replacement", {
+  y <- c(2, 1, 4, 3, 6, 5, 8, 7)
+  X <- data.frame(x = as.double(1:8))
+  # A sample would have all 8 observations.
+  expect_error(
+    idrbag(y, X, b = 10, p = 0.9, progress = FALSE),
+    "'p' is too large"
+  )
+
+  single <- idrbag(y, X, b = 1, p = 0.9, progress = FALSE)
+  expect_equal(single$cdf, idr(y, X, progress = FALSE)$cdf)
+  bootstrap <- idrbag(y, X, b = 10, p = 0.9, replace = TRUE, progress = FALSE)
+  expect_s3_class(bootstrap, "idr")
+})

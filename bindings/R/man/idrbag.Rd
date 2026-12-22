@@ -77,7 +77,11 @@ multivariate uses midpoint.}
 
 \item{b}{number of (su)bagging samples.}
 
-\item{p}{size of (su)bagging samples relative to training data.}
+\item{p}{size of (su)bagging samples relative to training data, a number in
+(0, 1). It refers to the \code{n} observations with positive weight, as the
+others are never drawn. When sampling without replacement with
+\code{b > 1}, \code{ceiling(n * p)} must be less than \code{n}, since every
+sample would otherwise be the full training data.}
 
 \item{replace}{draw samples with (\code{TRUE}, \code{1}) or without
 (\code{FALSE}, \code{0}) replacement?}
@@ -97,8 +101,8 @@ or subsample aggregation (subagging).
 }
 \details{
 This function draws \code{b} times a random subsample of size
-\code{ceiling(nrow(X)*p)}) from the training data, fits IDR to each
-subsample, computes predictions for the new data supplied in \code{newdata},
-and averages the predictions derived from the \code{b} subsamples. There are
-no default values for \code{b} and \code{p}.
+\code{ceiling(n * p)} from the \code{n} training observations with positive
+weight, fits IDR to each subsample, computes predictions for the new data
+supplied in \code{newdata}, and averages the predictions derived from the
+\code{b} subsamples. There are no default values for \code{b} and \code{p}.
 }
