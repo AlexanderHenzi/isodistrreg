@@ -829,6 +829,40 @@ mod test {
         }
     }
 
+    /// The censored stochastic dominance kernel can evaluate tied blocks an ulp apart. Here the CDF
+    /// at x = 3 came out above the one at x = 2, and the quantile at 1/3 was 6 at x = 2 and 1 at
+    /// x = 3.
+    #[test]
+    fn test_censored_cdfs_are_ordered_between_covariates() {
+        let x = [2.0, 3.0, 3.0, 1.0, 0.0, 3.0];
+        let y = [1.0, 1.0, 3.0, 6.0, 2.0, 6.0];
+        let observed = [true, true, false, true, false, false];
+        for decreasing in [false, true] {
+            let x = x.map(|x: f64| if decreasing { -x } else { x });
+            let fit = Fit::<f64, f64>::fit::<f64>(
+                &x,
+                &y,
+                Some(&observed),
+                None,
+                Increasing,
+                StochasticOrder::StochasticDominance,
+                decreasing,
+                Config,
+                &crate::NoProgress,
+            )
+            .unwrap();
+            fit.assert_consistent();
+            let mut cdfs: Vec<_> = fit.cdfs.chunks_exact(fit.n_threshold()).collect();
+            if decreasing {
+                cdfs.reverse();
+            }
+            for pair in cdfs.windows(2) {
+                let mut values = pair[0].iter().zip(pair[1]);
+                assert!(values.all(|(lower, upper)| lower >= upper), "{pair:?}");
+            }
+        }
+    }
+
     /// The CDF of every covariate is exactly non-decreasing, so that the lower quantile
     /// finds the first threshold that reaches the probability. In each of these fits a
     /// flat piece used to step down by an ulp.

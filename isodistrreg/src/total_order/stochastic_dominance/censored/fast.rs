@@ -1252,13 +1252,14 @@ fn store_in_cdf<W, V>(
     debug_assert!(!partitions.is_empty() && partitions[0].index >= 1);
     debug_assert!(partitions.windows(2).all(|w| w[0].index < w[1].index));
     debug_assert_eq!(partitions.last().unwrap().index, estimates.len());
-    let partition_len = partitions[0].index;
-    let value = estimates.value(0, partitions[0].index - 1);
-    cdf.extend(repeat_n(1.0 - value.clamp(0.0, 1.0), partition_len));
-    for l in 1..partitions.len() {
-        let partition_len = partitions[l].index - partitions[l - 1].index;
-        let value = estimates.value(partitions[l - 1].index, partitions[l].index - 1);
-        cdf.extend(repeat_n(1.0 - value.clamp(0.0, 1.0), partition_len));
+    let (mut start, mut previous) = (0, 0.0);
+    for partition in partitions {
+        // Blocks that tie can be an ulp out of order, because not every boundary is compared
+        let value = estimates
+            .value(start, partition.index - 1)
+            .clamp(previous, 1.0);
+        cdf.extend(repeat_n(1.0 - value, partition.index - start));
+        (start, previous) = (partition.index, value);
     }
 }
 
