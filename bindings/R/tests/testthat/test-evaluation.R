@@ -115,3 +115,16 @@ test_that("pit.data.frame returns NA for missing observations", {
   # No observation at a jump of its predictive CDF.
   expect_equal(pit(predictions, c(NA, 7, 0)), c(NA, 1, 0))
 })
+
+test_that("qscore is defined at the levels 0 and 1 for infinite quantiles", {
+  fit <- idr(
+    c(1, 2, 3, 4), data.frame(x = 1:4), c(TRUE, TRUE, FALSE, FALSE),
+    progress = FALSE
+  )
+  pred <- predict(fit)
+  # The last two CDFs end at 0, so their quantiles are infinite.
+  expect_equal(qpred(pred, 1)[, 1], c(1, 2, Inf, Inf))
+  expect_equal(qscore(pred, 1, c(1, 3, 3, 4))[, 1], c(0, 2, 0, 0))
+  expect_equal(qscore(pred, 0.5, c(1, 3, 3, 4))[, 1], c(0, 1, Inf, Inf))
+  expect_equal(qscore(pred, 1, c(NA, 3, NA, 4))[, 1], c(NA, 2, NA, 0))
+})

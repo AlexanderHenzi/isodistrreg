@@ -276,7 +276,9 @@ qscore <- function(predictions, quantiles, y) {
     MARGIN = 1,
     STATS = y
   )
-  2 * qsVals * sweep(qsVals > 0, MARGIN = 2, STATS = quantiles)
+  slopes <- sweep(qsVals > 0, MARGIN = 2, STATS = quantiles)
+  # At levels 0 and 1, a slope of 0 also applies to an infinite distance.
+  ifelse(slopes == 0, 0, 2 * qsVals * slopes)
 }
 
 #' Brier score for forecast probability of threshold exceedance
