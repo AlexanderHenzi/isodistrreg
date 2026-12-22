@@ -1739,7 +1739,7 @@ fn parse_config(
 /// decreasing : bool, default False
 ///     Fit a monotone-decreasing regression instead of increasing.
 /// constraints : array_like of shape (m, 2), optional
-///     Partial-order edges as ``(i, j)`` index pairs.
+///     Partial-order edges as ``(i, j)`` pairs of non-negative integer indices.
 ///
 /// Returns
 /// -------
@@ -1751,8 +1751,9 @@ fn parse_config(
 /// ValueError
 ///     If shapes cannot be broadcast, if both `covariates` and `constraints`
 ///     are given, if `y` is not finite, if all weights of a regression are
-///     zero, or if independent regressions over the outer broadcast axes
-///     produce outputs of different lengths (see last example).
+///     zero, if `constraints` contains invalid indices or a cycle, or if
+///     independent regressions over the outer broadcast axes produce outputs
+///     of different lengths (see last example).
 ///
 /// Examples
 /// --------
@@ -1825,7 +1826,7 @@ fn isotonic_regression<'py>(
     X: Option<AlignedArrayDyn<'py, f64>>,
     sample_weight: Option<AlignedArrayDyn<'py, f64>>,
     decreasing: bool,
-    constraints: Option<AlignedArray2<'py, usize>>,
+    constraints: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
     if X.is_some() && constraints.is_some() {
         return Err(PyValueError::new_err(
@@ -1882,10 +1883,38 @@ fn isotonic_regression<'py>(
             isotonic_multidim_covariate(py, covariates, responses, weights, decreasing)
         }
     } else if let Some(constraints) = constraints.as_ref() {
+        let constraints = extract_constraints(constraints)?;
         isotonic_constrained(py, responses, weights, constraints.as_array(), decreasing)
     } else {
         isotonic_indexed(py, responses, weights, decreasing)
     }
+}
+
+/// Extract constraint edges, accepting only whole numbers.
+///
+/// They stay floats, which represent every index that can be in bounds exactly: a cast to
+/// `usize` would truncate a fractional index and wrap a negative one around to another
+/// number, without a word.
+fn extract_constraints<'py>(constraints: &Bound<'py, PyAny>) -> PyResult<AlignedArray2<'py, f64>> {
+    let array = to_ndarray(constraints)?;
+    if array.ndim() != 2 || array.shape()[1] != 2 {
+        return Err(PyValueError::new_err(
+            "constraints must be of dimension (m, 2)",
+        ));
+    }
+    if !array.is_empty() && !matches!(array.dtype().kind(), b'i' | b'u' | b'f' | b'O') {
+        return Err(PyValueError::new_err(format!(
+            "constraints must contain integer indices, got an array of dtype {}",
+            array.dtype().str()?
+        )));
+    }
+    let edges: AlignedArray2<f64> = array.extract()?;
+    if let Some(index) = edges.as_array().iter().find(|v| v.fract() != 0.0) {
+        return Err(PyValueError::new_err(format!(
+            "constraints must contain integer indices, got {index}"
+        )));
+    }
+    Ok(edges)
 }
 
 fn broadcast_err(names: &str, shapes: &[&[usize]]) -> PyErr {
@@ -1942,7 +1971,7 @@ fn isotonic_constrained<'py>(
     py: Python<'py>,
     y: ArrayViewD<'_, f64>,
     weight: ArrayViewD<'_, f64>,
-    constraint: ArrayView2<'_, usize>,
+    constraint: ArrayView2<'_, f64>,
     decreasing: bool,
 ) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
     fn run<D: Direction>(
@@ -1973,31 +2002,26 @@ fn isotonic_constrained<'py>(
             });
     }
 
-    if constraint.shape()[1] != 2 {
-        return Err(PyValueError::new_err(
-            "constraints must be of dimension (m, 2)",
-        ));
-    }
     let shape = broadcast_shapes([y.shape(), weight.shape()])
         .ok_or_else(|| broadcast_err("responses and weights", &[y.shape(), weight.shape()]))?;
     let axis = Axis(shape.len().max(1) - 1);
     let mut output = ArrayD::zeros(IxDyn(&shape));
     let responses = y.broadcast(IxDyn(&shape)).unwrap();
     let weights = weight.broadcast(IxDyn(&shape)).unwrap();
-    let edges: Vec<_> = constraint
-        .outer_iter()
-        .map(|row| (row[0], row[1]))
-        .collect();
 
     // The core asserts edge validity (index bounds, DAG); raise ValueErrors here instead
     // of surfacing Rust panics.
     let n = shape.last().copied().unwrap_or(1);
-    for &(i, j) in &edges {
-        if i >= n || j >= n {
+    let mut edges = Vec::with_capacity(constraint.nrows());
+    for row in constraint.outer_iter() {
+        let (i, j) = (row[0], row[1]);
+        let in_bounds = 0.0..n as f64;
+        if !in_bounds.contains(&i) || !in_bounds.contains(&j) {
             return Err(PyValueError::new_err(format!(
                 "constraint edge ({i}, {j}) is out of bounds for {n} observations"
             )));
         }
+        edges.push((i as usize, j as usize));
         if i == j {
             return Err(PyValueError::new_err(format!(
                 "constraint edge ({i}, {j}) is a self-loop; constraints must form an acyclic partial order"

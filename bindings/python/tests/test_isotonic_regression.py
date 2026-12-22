@@ -266,3 +266,45 @@ def test_infinite_covariates_are_ordered():
     np.testing.assert_array_equal(
         isotonic_regression([3, 1, 2], X=[np.inf, -np.inf, 0]), [1, 2, 3]
     )
+
+
+@pytest.mark.parametrize(
+    "constraints, message",
+    [
+        ([(0.9, 1.9)], "0.9"),
+        ([(-0.5, 1)], "-0.5"),
+        (np.array([(np.nan, 1)]), "NaN"),
+        (np.array([(0, np.inf)]), "inf"),
+        ([("0", "1")], "integer"),
+        ([(True, False)], "integer"),
+        ([(-1, 0)], r"\(-1, 0\) is out of bounds"),
+        (np.array([(-1, 0)]), r"\(-1, 0\) is out of bounds"),
+        (np.array([(-1.0, 0.0)]), r"\(-1, 0\) is out of bounds"),
+    ],
+)
+def test_invalid_constraint_indices_are_rejected(constraints, message):
+    with pytest.raises(ValueError, match=message):
+        isotonic_regression([3, 2, 1], constraints=constraints)
+
+
+@pytest.mark.parametrize("constraints", [[0, 1], 0, [(0, 1, 2)], [[(0, 1)]]])
+def test_constraints_of_the_wrong_shape_are_rejected(constraints):
+    with pytest.raises(ValueError, match=r"constraints must be of dimension \(m, 2\)"):
+        isotonic_regression([3, 2, 1], constraints=constraints)
+
+
+@pytest.mark.parametrize(
+    "constraints, expected",
+    [
+        ([(0, 1)], [2.5, 2.5, 1]),
+        ([(0.0, 1.0)], [2.5, 2.5, 1]),
+        (np.array([(0, 1)], dtype=np.uint8), [2.5, 2.5, 1]),
+        (np.array([(0, 1)], dtype=object), [2.5, 2.5, 1]),
+        (np.empty((0, 2)), [3, 2, 1]),
+        (np.empty((0, 2), dtype=bool), [3, 2, 1]),
+    ],
+)
+def test_valid_constraint_indices(constraints, expected):
+    np.testing.assert_array_equal(
+        isotonic_regression([3, 2, 1], constraints=constraints), expected
+    )
