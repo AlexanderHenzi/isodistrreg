@@ -226,6 +226,56 @@ class TestFitPark:
             fit_park(x, time)
 
 
+# NumPy reads every nonzero byte of a boolean array as True, and keeps such bytes when it
+# copies the array: a 0/255 mask viewed as bool equals one made of 0 and 1.
+NONZERO_BYTES = {
+    "viewed-mask": lambda event: np.where(event, np.uint8(255), np.uint8(0)).view(bool),
+    "frombuffer": lambda event: np.frombuffer(bytes(2 * int(e) for e in event), "?"),
+}
+
+
+@pytest.mark.parametrize("encode", NONZERO_BYTES.values(), ids=NONZERO_BYTES)
+class TestEventBytesOtherThanOne:
+    def test_idr(self, sample, encode):
+        x, time, event = sample
+        reference = IDR(time, x, y_observed=event)
+        fit = IDR(time, x, y_observed=encode(event))
+        np.testing.assert_array_equal(fit.thresholds, reference.thresholds)
+        np.testing.assert_array_equal(fit.cdf(x), reference.cdf(x))
+
+    def test_idr_with_partial_order(self, sample, encode):
+        X, time, event = small_multivariate(sample)
+        reference = IDR(time, X, y_observed=event)
+        fit = IDR(time, X, y_observed=encode(event))
+        np.testing.assert_array_equal(fit.cdf(X), reference.cdf(X))
+
+    def test_structured_y(self, sample, encode):
+        x, time, event = sample
+        y = structured(time, event, FIELD_ORDERS["time-first"])
+        y["event"].view(np.uint8)[:] = encode(event).view(np.uint8)
+        assert y["event"].view(np.uint8).max() > 1
+        reference = IDR(time, x, y_observed=event)
+        np.testing.assert_array_equal(IDR(y, x).cdf(x), reference.cdf(x))
+
+    def test_kaplan_meier(self, sample, encode):
+        # Few distinct times, so that events at the same time have to be grouped.
+        _, time, event = sample
+        time = np.ceil(time)
+        for got, expected in zip(
+            kaplan_meier(time, encode(event)), kaplan_meier(time, event)
+        ):
+            np.testing.assert_array_equal(got, expected)
+
+    def test_fit_park(self, sample, encode):
+        x, time, event = sample
+        centers = [-1.0, 1.0]
+        for got, expected in zip(
+            fit_park(x, time, encode(event), centers),
+            fit_park(x, time, event, centers),
+        ):
+            np.testing.assert_array_equal(got, expected)
+
+
 def test_isotonic_regression_accepts_unaligned_input(sample):
     x, time, _ = sample
     rec = np.empty(len(x), dtype=[("x", "f8"), ("y", "f8"), ("w", "f8")])

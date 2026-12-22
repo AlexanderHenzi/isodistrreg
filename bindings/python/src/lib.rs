@@ -25,6 +25,7 @@ use numpy::{
     PyArrayDyn, PyArrayLike, PyArrayMethods, PyReadonlyArray, PyReadonlyArrayDyn, PyUntypedArray,
     PyUntypedArrayMethods, dtype,
 };
+use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
@@ -2388,7 +2389,13 @@ fn extract_event_indicator<'py>(
         .getattr("asarray")?
         .call1((y_observed,))?;
     match array.cast::<PyUntypedArray>()?.dtype().kind() {
-        b'b' => array.extract(),
+        // Any nonzero byte is True to NumPy, and `.view(bool)` or `np.frombuffer` can put
+        // one other than 1 in the buffer. A Rust `bool` must be 0 or 1, so compare the
+        // bytes instead of borrowing them.
+        b'b' => array
+            .call_method1("view", ("uint8",))?
+            .rich_compare(0, CompareOp::Ne)?
+            .extract(),
         b'i' | b'u' | b'f' => {
             let values: AlignedArray1<f64> = array.extract()?;
             if values.as_array().iter().any(|&v| v != 0.0 && v != 1.0) {
