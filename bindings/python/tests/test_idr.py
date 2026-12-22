@@ -1,3 +1,5 @@
+import pickle
+
 import numpy as np
 import pytest
 
@@ -514,3 +516,27 @@ def test_solver_settings_are_rejected_for_univariate_covariates(shape, solver_se
     # With an order, the partial-order solver is what was asked for.
     fit = IDR(y, x, X_order=[("comp", [0])], settings=settings)
     assert "order='partial'" in repr(fit)
+
+
+def test_X_order_keeps_the_shapes_of_1d_covariates():
+    x, y = np.array([1.0, 2.0, 4.0]), np.array([1.0, 3.0, 2.0])
+    total = IDR(y, x)
+    partial = IDR(y, x, X_order=[("comp", [0])])
+    column = IDR(y, x[:, None], X_order=[("comp", [0])])
+    for fit in (partial, pickle.loads(pickle.dumps(partial))):
+        np.testing.assert_array_equal(fit.X, total.X)
+        for query in (2.0, [2.0], [1.0, 1.5, 4.0], np.ones((2, 3)), [[1.0], [3.0]]):
+            for method, args in [
+                ("predict", ()),
+                ("cdf", ()),
+                ("cdf_at", (2.0,)),
+                ("quantile", (0.5,)),
+            ]:
+                result = getattr(fit, method)(query, *args)
+                assert result.shape == getattr(total, method)(query, *args).shape
+                rows = np.asarray(query)[..., None]
+                expected = getattr(column, method)(rows, *args)
+                np.testing.assert_array_equal(result, expected)
+    # Covariates given as a column keep their last axis.
+    assert column.X.shape == (3, 1)
+    assert column.predict([[1.0], [2.0]]).shape == (2,)

@@ -158,7 +158,11 @@ enum FitImpl {
     deserialize = "X: Deserialize<'de>, Y: Deserialize<'de>"
 ))]
 enum Fit<X: Float, Y: Float> {
-    Partial(subagging::Fit<partial_order::Fit<X, Y>>),
+    Partial {
+        fit: subagging::Fit<partial_order::Fit<X, Y>>,
+        /// The covariates were 1-D: their arrays have no axis for the covariate dimension.
+        squeeze: bool,
+    },
     Total {
         fit: subagging::Fit<total_order::Fit<X, Y>>,
         squeeze: bool,
@@ -203,6 +207,22 @@ fn cast_to_x<X: Float>(arr: ArrayViewD<'_, f64>) -> ArrayD<X> {
     arr.map(|&c| num_traits::NumCast::from(c).unwrap())
 }
 
+/// The covariates of a prediction, in the model's precision. A partial-order model takes them
+/// as rows, so those of a squeezed one get an axis of length 1.
+fn prediction_covariates<X: Float, Y: Float>(
+    fit: &Fit<X, Y>,
+    arr: ArrayViewD<'_, f64>,
+) -> ArrayD<X> {
+    let cov = cast_to_x(arr);
+    match fit {
+        Fit::Partial { squeeze: true, .. } => {
+            let last = Axis(cov.ndim());
+            cov.insert_axis(last)
+        }
+        _ => cov,
+    }
+}
+
 /// Reject NaN in prediction-time inputs. The core's prediction routines assume
 /// comparable values: NaN either panics (`partial_cmp().unwrap()` in the univariate
 /// searches) or is silently treated as incomparable (multivariate), yielding the
@@ -235,7 +255,7 @@ fn predict_of<X: Float, Y: Float>(
     fit: &Fit<X, Y>,
     cov_f64: ArrayViewD<'_, f64>,
 ) -> Result<ArrayD<Y>, Error> {
-    let cov = cast_to_x(cov_f64);
+    let cov = prediction_covariates(fit, cov_f64);
     match (fit, cov.shape()) {
         (Fit::Total { fit, squeeze: true }, _) => Ok(cov.map(|&c| fit.mean(c))),
         (
@@ -249,7 +269,9 @@ fn predict_of<X: Float, Y: Float>(
             let result = cov.iter().map(|&c| fit.mean(c)).collect();
             Ok(ArrayD::from_shape_vec(IxDyn(out_shape), result).unwrap())
         }
-        (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
+        (Fit::Partial { fit, .. }, shape)
+            if shape.last() == Some(&fit.covariate_groups.dimension) =>
+        {
             let (_, out_shape) = shape.split_last().unwrap();
             let result = cov
                 .rows()
@@ -262,7 +284,7 @@ fn predict_of<X: Float, Y: Float>(
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., 1)",
         }),
-        (Fit::Partial(_), shape) => Err(Error::CovariateDimensionMismatch {
+        (Fit::Partial { .. }, shape) => Err(Error::CovariateDimensionMismatch {
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., d)",
         }),
@@ -274,7 +296,7 @@ fn cdf_of<X: Float, Y: Float>(
     fit: &Fit<X, Y>,
     cov_f64: ArrayViewD<'_, f64>,
 ) -> Result<ArrayD<f32>, Error> {
-    let cov = cast_to_x(cov_f64);
+    let cov = prediction_covariates(fit, cov_f64);
     let in_shape = cov.shape().to_vec();
     match (fit, cov.shape()) {
         (Fit::Total { fit, squeeze: true }, _) => {
@@ -296,7 +318,9 @@ fn cdf_of<X: Float, Y: Float>(
             let result = cov.iter().flat_map(|&c| fit.cdf(c)).collect();
             Ok(ArrayD::from_shape_vec(IxDyn(&out_shape), result).unwrap())
         }
-        (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
+        (Fit::Partial { fit, .. }, shape)
+            if shape.last() == Some(&fit.covariate_groups.dimension) =>
+        {
             let (_, base) = in_shape.split_last().unwrap();
             let mut out_shape = base.to_vec();
             out_shape.push(fit.n_threshold());
@@ -310,7 +334,7 @@ fn cdf_of<X: Float, Y: Float>(
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., 1)",
         }),
-        (Fit::Partial(_), shape) => Err(Error::CovariateDimensionMismatch {
+        (Fit::Partial { .. }, shape) => Err(Error::CovariateDimensionMismatch {
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., d)",
         }),
@@ -324,7 +348,7 @@ fn cdf_at_of<X: Float, Y: Float>(
     cov_f64: ArrayViewD<'_, f64>,
     thr_f64: ArrayViewD<'_, f64>,
 ) -> Result<ArrayD<f32>, Error> {
-    let cov = cast_to_x(cov_f64);
+    let cov = prediction_covariates(fit, cov_f64);
     let thr = thr_f64.map(|&t| num_traits::NumCast::from(t).unwrap());
 
     fn execute<I: CovariateInterpolator>(
@@ -361,7 +385,9 @@ fn cdf_at_of<X: Float, Y: Float>(
             let thr_coords = thr.map(|&t| fit.get_response_coordinate(t));
             execute(cov_coords, thr_coords)
         }
-        (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
+        (Fit::Partial { fit, .. }, shape)
+            if shape.last() == Some(&fit.covariate_groups.dimension) =>
+        {
             let (_, without_last) = cov.shape().split_last().unwrap();
             let mut workspace = PredictionWorkspace::new();
             let flat: Vec<_> = cov
@@ -377,7 +403,7 @@ fn cdf_at_of<X: Float, Y: Float>(
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., 1)",
         }),
-        (Fit::Partial(_), shape) => Err(Error::CovariateDimensionMismatch {
+        (Fit::Partial { .. }, shape) => Err(Error::CovariateDimensionMismatch {
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., d)",
         }),
@@ -554,7 +580,10 @@ fn from_cdfs_typed<X: Float + Element, Y: Float + Element>(
                 thresholds_vec,
                 covariate_groups,
             );
-            Ok(Fit::Partial(subagging_fit))
+            Ok(Fit::Partial {
+                fit: subagging_fit,
+                squeeze: covariates.squeeze,
+            })
         }
     }
 }
@@ -589,7 +618,11 @@ fn x_view<'py, X: Float + Element, Y: Float>(
     this: &Bound<'py, IDR>,
 ) -> PyResult<Bound<'py, PyUntypedArray>> {
     let view = match fit {
-        Fit::Partial(fit) => {
+        Fit::Partial { fit, squeeze: true } => ArrayView1::from(&fit.covariates).into_dyn(),
+        Fit::Partial {
+            fit,
+            squeeze: false,
+        } => {
             let d = fit.covariate_groups.dimension;
             let n = fit.covariates.len() / d;
             ArrayView2::from_shape((n, d), &fit.covariates)
@@ -613,7 +646,7 @@ fn thresholds_view<'py, X: Float, Y: Float + Element>(
     this: &Bound<'py, IDR>,
 ) -> PyResult<Bound<'py, PyUntypedArray>> {
     let thresholds: &[Y] = match fit {
-        Fit::Partial(fit) => &fit.thresholds,
+        Fit::Partial { fit, .. } => &fit.thresholds,
         Fit::Total { fit, .. } => &fit.thresholds,
     };
     readonly_view(ArrayView1::from(thresholds), this)
@@ -626,7 +659,7 @@ fn quantile_of<X: Float, Y: Float>(
     prb: ArrayViewD<'_, f64>,
     upper: bool,
 ) -> Result<ArrayD<f64>, Error> {
-    let cov = cast_to_x(cov_f64);
+    let cov = prediction_covariates(fit, cov_f64);
 
     fn execute<Y: Float, I: CovariateInterpolator>(
         cov_interpolated: ArrayD<I>,
@@ -662,7 +695,9 @@ fn quantile_of<X: Float, Y: Float>(
             let cov_interpolated = ArrayD::from_shape_vec(IxDyn(without_last), flat).unwrap();
             execute(cov_interpolated, prb, upper, &fit.thresholds)
         }
-        (Fit::Partial(fit), shape) if shape.last() == Some(&fit.covariate_groups.dimension) => {
+        (Fit::Partial { fit, .. }, shape)
+            if shape.last() == Some(&fit.covariate_groups.dimension) =>
+        {
             let (_, without_last) = cov.shape().split_last().unwrap();
             let mut workspace = PredictionWorkspace::new();
             let flat: Vec<_> = cov
@@ -677,7 +712,7 @@ fn quantile_of<X: Float, Y: Float>(
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., 1)",
         }),
-        (Fit::Partial(_), shape) => Err(Error::CovariateDimensionMismatch {
+        (Fit::Partial { .. }, shape) => Err(Error::CovariateDimensionMismatch {
             shape: shape.to_vec(),
             message: "expected an argument of shape (..., d)",
         }),
@@ -779,7 +814,10 @@ fn fit_typed<X: Float + Element, Y: Float + Element, W: Float + Element>(
                     (config, settings),
                     progress,
                 )
-                .map(Fit::Partial)
+                .map(|fit| Fit::Partial {
+                    fit,
+                    squeeze: x_parsed.squeeze,
+                })
             }
             _ => Err(Error::CovariateDimensionMismatch {
                 shape: if x_parsed.squeeze {
@@ -1091,7 +1129,7 @@ impl IDR {
         // without any (uncensored) training data, whose CDF is 0 everywhere.
         let empty_total_fit = dispatch_dtype!(&self.inner, fit => match fit {
             Fit::Total { fit, .. } => Some(fit.thresholds.is_empty() || fit.covariates.is_empty()),
-            Fit::Partial(_) => None,
+            Fit::Partial { .. } => None,
         });
         let Some(empty_fit) = empty_total_fit else {
             return Err(PyValueError::new_err(
@@ -1360,7 +1398,7 @@ fn summary_of<X: Float, Y: Float>(
             fit.fits.len(),
             fit.fits.first().is_none_or(|f| f.increasing),
         ),
-        Fit::Partial(fit) => {
+        Fit::Partial { fit, .. } => {
             let dim = fit.covariate_groups.dimension;
             (
                 "partial",
