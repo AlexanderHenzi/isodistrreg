@@ -4,7 +4,7 @@ use isodistrreg::partial_order::{
     CovariateGroups, OrderingInfo, PredictionWorkspace, QualityIndicators,
     derive_transitive_reduction, preprocess_uncensored,
 };
-use isodistrreg::routines::{argsort_unstable_by, lexicographic_cmp};
+use isodistrreg::routines::{argsort_indices_unstable_by, argsort_unstable_by, lexicographic_cmp};
 use isodistrreg::{CovariateInterpolator, Observation, ResponseCoordinate};
 use isodistrreg::{Decreasing, Direction, Increasing, StochasticOrder};
 use isodistrreg::{Error, quantile};
@@ -2499,36 +2499,34 @@ fn kaplan_meier_jumps<T: TimeValue>(
     let n = y.len();
     match weight {
         Some(weights) => {
-            let order = argsort_unstable_by::<Increasing, _>(
-                // Sort event times before censoring times; sort zero-weight
-                // observations to the end so they don't perturb the estimator.
-                |a, b| match (weights[a] == 0.0, weights[b] == 0.0) {
-                    (true, true) => Ordering::Equal,
-                    (true, false) => Ordering::Greater,
-                    (false, true) => Ordering::Less,
-                    (false, false) => y[a]
-                        .total_cmp(&y[b])
-                        .then(y_observed[a].cmp(&y_observed[b]).reverse()),
+            let order = argsort_indices_unstable_by::<Increasing, _>(
+                // Sort event times before censoring times.
+                |a, b| {
+                    y[a].total_cmp(&y[b])
+                        .then(y_observed[a].cmp(&y_observed[b]).reverse())
                 },
-                n,
+                // Zero-weight observations are never at risk and have no jump.
+                (0..n).filter(|&i| weights[i] > 0.0).collect(),
             );
+            // The weight at risk from each position on. Summed from the end, because
+            // subtracting from the total leaves a rounding residue after the last group.
+            let mut at_risk = vec![0.0; order.len() + 1];
+            for (position, &i) in order.iter().enumerate().rev() {
+                at_risk[position] = at_risk[position + 1] + weights[i];
+            }
             order
                 .chunk_by(|&i, &j| y[i] == y[j] && y_observed[i] == y_observed[j])
-                .scan((1.0, weights.sum()), |(s, total_weight), group| {
-                    let group_weight: f64 = group.iter().map(|&i| weights[i]).sum();
+                .scan((1.0, 0), |(s, start), group| {
+                    let end = *start + group.len();
                     let head = group[0];
                     let time = y[head];
                     let event = y_observed[head];
 
-                    if *total_weight <= 0.0 {
-                        return None;
-                    }
-
                     let jump = event.then(|| {
-                        *s *= (1.0 - group_weight / *total_weight).clamp(0.0, 1.0);
+                        *s *= at_risk[end] / at_risk[*start];
                         (time, *s)
                     });
-                    *total_weight -= group_weight;
+                    *start = end;
                     Some(jump)
                 })
                 .flatten()

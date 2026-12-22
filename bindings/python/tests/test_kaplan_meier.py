@@ -102,3 +102,28 @@ def test_rejects_2d_input():
 def test_rejects_complex_dtype():
     with pytest.raises(ValueError, match="unsupported dtype"):
         kaplan_meier(np.array([1 + 0j, 2 + 0j]), [True, False])
+
+
+@pytest.mark.parametrize("position", range(4))
+def test_zero_weight_observations_are_ignored(position):
+    # 0.6 - 0.1 - 0.2 - 0.3 is slightly above zero in floating point
+    y, weight = [1.0, 2.0, 3.0], [0.1, 0.2, 0.3]
+    times, survival = kaplan_meier(
+        np.insert(y, position, position + 0.5),
+        [True] * 4,
+        np.insert(weight, position, 0.0),
+    )
+    np.testing.assert_array_equal(times, y)
+    np.testing.assert_allclose(survival[:-1], [5 / 6, 1 / 2])
+    assert survival[-1] == 0.0
+
+
+def test_only_zero_weights_give_no_event_times():
+    times, survival = kaplan_meier([1.0, 2.0], [True, True], [0.0, 0.0])
+    assert times.shape == survival.shape == (0,)
+
+
+def test_small_weight_after_a_large_one_is_kept():
+    times, survival = kaplan_meier([1.0, 2.0], [True, True], [1e17, 1.0])
+    np.testing.assert_array_equal(times, [1.0, 2.0])
+    np.testing.assert_allclose(survival, [1e-17, 0.0])
