@@ -56,3 +56,23 @@ test_that("the plain survival function reports ties as unsupported", {
   expect_equal(plain_survival(c(1, 2, 3, 4), c(2, 2, 4, 3), y_observed, w),
                expected)
 })
+
+test_that("decreasing = TRUE gives the thresholds of a default idr() fit", {
+  x <- c(1, 2, 3, 4)
+  y <- c(2, 1, 4, 3)
+  y_observed <- c(1L, 1L, 1L, 0L)
+  w <- rep(1, 4)
+
+  fit <- idr(y, data.frame(x = x), y_observed = y_observed, progress = FALSE)
+  column <- drop(cdf(predict(fit), 2.5))
+  expect_equal(column, c(1, 1, 0, 0))
+  expect_equal(
+    c(survival_threshold(2.5, x, y, y_observed, w, decreasing = TRUE)),
+    column
+  )
+  # For the plain estimator, the thresholds of the matrix function.
+  expect_equal(
+    c(plain_survival_threshold(2.5, x, y, y_observed, w, decreasing = TRUE)),
+    plain_survival(x, y, y_observed, w)[, 2]
+  )
+})

@@ -25,15 +25,18 @@ survival_isotonic_distributional_regression_threshold(
 
 \item{weights}{Double vector of non-negative weights. All vectors must have equal length.}
 
-\item{decreasing}{Bool indicating direction (decreasing is a CIDR threshold).}
+\item{decreasing}{Whether the fitted CDF values decrease in the covariate. This describes the
+CDF and not the response, so it is the opposite of `decreasing` in `idr()`: use TRUE for a
+response that increases with the covariate, as `idr()` assumes by default.}
 }
 \value{
-Numeric vector. The i'th entry gives the fitted CDF at covariate i.
+Numeric vector. The i'th entry gives the fitted CDF at the i'th smallest distinct
+  covariate.
 }
 \description{
 This method is provided for completeness and to make the S-IDR publication easier to reproduce.
 }
 \examples{
 survival_isotonic_distributional_regression_threshold(3.5, as.double(1:4), c(2, 1, 4, 3),
-  as.integer(c(1, 0, 0, 0)), rep(1.0, 4))
+  as.integer(c(1, 0, 0, 0)), rep(1.0, 4), decreasing = TRUE)
 }

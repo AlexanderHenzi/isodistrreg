@@ -27,12 +27,15 @@ plain_survival_isotonic_distributional_regression_threshold(
 
 \item{weights}{Double vector of non-negative weights. All vectors must have equal length.}
 
-\item{decreasing}{Bool indicating direction (decreasing is a CIDR threshold).}
+\item{decreasing}{Whether the fitted CDF values decrease in the covariate. This describes the
+CDF and not the response, so it is the opposite of `decreasing` in `idr()`: use TRUE for a
+response that increases with the covariate, as `idr()` assumes by default.}
 
 \item{parallel}{Bool indicating whether to use multiple cores.}
 }
 \value{
-Numeric vector. The i'th entry gives the fitted CDF at covariate i.
+Numeric vector. The i'th entry gives the fitted CDF at the i'th smallest distinct
+  covariate.
 }
 \description{
 Computes a single threshold of the plain survival isotonic distributional regression (plain

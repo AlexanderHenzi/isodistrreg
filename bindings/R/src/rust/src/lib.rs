@@ -521,11 +521,14 @@ fn has_ties(values: &[f64], weights: &[f64]) -> bool {
 /// @param y Double vector of response values.
 /// @param y_observed Integer vector: 1 for observed, 0 for censored.
 /// @param weights Double vector of non-negative weights. All vectors must have equal length.
-/// @param decreasing Bool indicating direction (decreasing is a CIDR threshold).
-/// @returns Numeric vector. The i'th entry gives the fitted CDF at covariate i.
+/// @param decreasing Whether the fitted CDF values decrease in the covariate. This describes the
+///   CDF and not the response, so it is the opposite of `decreasing` in `idr()`: use TRUE for a
+///   response that increases with the covariate, as `idr()` assumes by default.
+/// @returns Numeric vector. The i'th entry gives the fitted CDF at the i'th smallest distinct
+///   covariate.
 /// @examples
 /// survival_isotonic_distributional_regression_threshold(3.5, as.double(1:4), c(2, 1, 4, 3),
-///   as.integer(c(1, 0, 0, 0)), rep(1.0, 4))
+///   as.integer(c(1, 0, 0, 0)), rep(1.0, 4), decreasing = TRUE)
 /// @export
 #[allow(non_snake_case)]
 #[extendr]
@@ -636,9 +639,12 @@ fn plain_survival_isotonic_distributional_regression(
 /// @param y Double vector of response values.
 /// @param y_observed Integer vector: 1 for observed, 0 for censored.
 /// @param weights Double vector of non-negative weights. All vectors must have equal length.
-/// @param decreasing Bool indicating direction (decreasing is a CIDR threshold).
+/// @param decreasing Whether the fitted CDF values decrease in the covariate. This describes the
+///   CDF and not the response, so it is the opposite of `decreasing` in `idr()`: use TRUE for a
+///   response that increases with the covariate, as `idr()` assumes by default.
 /// @param parallel Bool indicating whether to use multiple cores.
-/// @returns Numeric vector. The i'th entry gives the fitted CDF at covariate i.
+/// @returns Numeric vector. The i'th entry gives the fitted CDF at the i'th smallest distinct
+///   covariate.
 /// @examples
 /// plain_survival_isotonic_distributional_regression_threshold(3.5, as.double(1:4), c(2, 1, 4, 3),
 ///   as.integer(c(1, 0, 0, 0)), rep(1.0, 4), decreasing = TRUE)
