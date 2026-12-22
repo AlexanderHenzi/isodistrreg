@@ -324,3 +324,36 @@ mod partial_order {
         }
     }
 }
+
+/// Equal weights are replaced by unit weights, which must not depend on whether other
+/// observations have no weight.
+#[test]
+fn constant_weights_with_zeros_equal_the_subsample() {
+    let n = 2000;
+    let x: Vec<f64> = (0..n).map(|i| (i % 3) as f64).collect();
+    let y: Vec<f64> = (0..n).map(|i| (i * 7919 % 2003) as f64).collect();
+    let observed: Vec<bool> = (0..n).map(|i| i % 4 != 0).collect();
+    let w: Vec<f64> = (0..n).map(|i| if i % 5 == 0 { 0.0 } else { 0.1 }).collect();
+
+    let kept: Vec<usize> = (0..n).filter(|&i| w[i] > 0.0).collect();
+    let keep = |values: &[f64]| kept.iter().map(|&i| values[i]).collect::<Vec<_>>();
+    let kept_observed: Vec<bool> = kept.iter().map(|&i| observed[i]).collect();
+    for order in [
+        StochasticOrder::StochasticDominance,
+        StochasticOrder::HazardRateOrder,
+    ] {
+        for censored in [false, true] {
+            let with_zeros = fit_total(&x, &y, censored.then_some(&observed), &w, order, false);
+            let subsample = fit_total(
+                &keep(&x),
+                &keep(&y),
+                censored.then_some(&kept_observed),
+                &keep(&w),
+                order,
+                false,
+            );
+            assert_eq!(with_zeros.thresholds, subsample.thresholds);
+            assert_eq!(with_zeros.cdfs, subsample.cdfs);
+        }
+    }
+}

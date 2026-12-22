@@ -9,6 +9,7 @@ use crate::total_order::preprocessing::{has_mass, preprocess_censored, preproces
 use crate::total_order::weight_noise_floor;
 use crate::total_order::{hazard_rate_order, stochastic_dominance};
 use crate::{Decreasing, IntoCdfIterator, IsotonicDistributionalRegressionFit, ProgressTracker};
+use itertools::Itertools;
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
@@ -63,11 +64,20 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
     ) -> Result<Self, Error> {
         let n = validate(covariates.as_chunks::<1>().0, responses, censoring, weights)?;
 
+        // Equal weights cancel from the estimator, while their f32 sums round unless they
+        // happen to be dyadic. Unit weights sum exactly. Weights without mass stay out of the
+        // comparison and remain zero: their observations are dropped in preprocessing.
         let mut weights_allocation = None;
-        let weights_to_use = weights.unwrap_or_else(|| {
-            weights_allocation = Some(vec![W::one(); n]);
-            weights_allocation.as_deref().unwrap()
-        });
+        let weights_to_use = match weights {
+            Some(weights) if !weights.iter().filter(|&&w| has_mass(w)).all_equal() => weights,
+            _ => weights_allocation.insert(weights.map_or_else(
+                || vec![W::one(); n],
+                |weights| {
+                    let unit = |&w: &W| if has_mass(w) { W::one() } else { W::zero() };
+                    weights.iter().map(unit).collect()
+                },
+            )),
+        };
 
         // Preprocess once per case, then dispatch to the monomorphic f32 algorithm body. Each
         // algorithm runs against its pre-built `AlgorithmContext` (or `CensoredContext`); the
@@ -751,5 +761,42 @@ mod test {
         assert_eq!(fit_f32_f64.covariates.len(), 5);
         assert_eq!(fit_f64_f32.thresholds.len(), 5);
         assert_eq!(fit_f32_f32.thresholds.len(), 5);
+    }
+
+    /// Multiplying all weights by a constant does not change the fit, also when the
+    /// constant is not a dyadic number and its f32 sums round.
+    #[test]
+    fn test_constant_weights_match_unweighted_fit() {
+        let n = 30_000;
+        let x: Vec<_> = (0..n).map(|i| (i % 10) as f64).collect();
+        let y: Vec<_> = (0..n).map(|i| (i * 7919 % n) as f64).collect();
+        let censored: Vec<_> = (0..n).map(|i| i % 7 != 0).collect();
+        for order in [
+            StochasticOrder::StochasticDominance,
+            StochasticOrder::HazardRateOrder,
+        ] {
+            for observed in [None, Some(censored.as_slice())] {
+                let run = |weights: Option<&[f64]>| {
+                    Fit::<f64, f64>::fit::<f64>(
+                        &x,
+                        &y,
+                        observed,
+                        weights,
+                        Increasing,
+                        order,
+                        false,
+                        Config,
+                        &crate::NoProgress,
+                    )
+                    .unwrap()
+                };
+                let unweighted = run(None);
+                for weight in [0.1, 1.0 / n as f64] {
+                    let weighted = run(Some(&vec![weight; n]));
+                    assert_eq!(weighted.thresholds, unweighted.thresholds);
+                    assert!(weighted.cdfs == unweighted.cdfs, "weight {weight}");
+                }
+            }
+        }
     }
 }
