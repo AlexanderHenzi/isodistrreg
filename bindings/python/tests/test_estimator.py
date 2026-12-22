@@ -417,6 +417,48 @@ class TestPredictionMethods:
             est.cdf_at(frame.rename(columns={"x": "z"}), 0.5)
 
 
+class TestMaskedArrays:
+    """Validation drops the mask before the core sees it."""
+
+    MESSAGE = "masked values are not supported"
+
+    @staticmethod
+    def masked(values):
+        return np.ma.array(values, mask=np.arange(len(values)) == 1)
+
+    def test_in_fit(self, data):
+        X, y = data
+        est = IsotonicDistributionalRegressor()
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.fit(X, self.masked(y))
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.fit(X, y, sample_weight=self.masked(np.ones(40)))
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.fit(X, y, y_observed=self.masked(np.ones(40)))
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.fit(np.reshape(self.masked(X[:, 0]), (-1, 1)), y)
+
+    def test_in_score_and_predictions(self, data):
+        X, y = data
+        est = IsotonicDistributionalRegressor().fit(X, y)
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.score(X, self.masked(y))
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.score(X, y, sample_weight=self.masked(np.ones(40)))
+        with pytest.raises(ValueError, match=self.MESSAGE):
+            est.predict(np.reshape(self.masked(X[:, 0]), (-1, 1)))
+        for method in (est.cdf_at, est.quantile):
+            with pytest.raises(ValueError, match=self.MESSAGE):
+                method(X[:2], self.masked(np.array([0.25, 0.5, 0.75])))
+
+    def test_masked_arrays_without_masked_values_are_accepted(self, data):
+        X, y = data
+        est = IsotonicDistributionalRegressor()
+        expected = est.fit(X, y).predict(X)
+        fit = est.fit(np.ma.array(X), np.ma.array(y))
+        np.testing.assert_array_equal(fit.predict(np.ma.array(X)), expected)
+
+
 def test_missing_scikit_learn_is_reported_by_name():
     script = (
         "import sys; sys.modules['sklearn'] = None\n"

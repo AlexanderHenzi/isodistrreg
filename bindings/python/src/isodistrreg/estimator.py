@@ -207,7 +207,7 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
         # A structured y carries the event indicator; unpack it before
         # scikit-learn's validation, which only accepts a numeric y.
         y, y_observed = split_censored_outcome(y, y_observed)
-        _reject_temporal(X, y, sample_weight, y_observed)
+        _reject_misread(X, y, sample_weight, y_observed)
         X, y = validate_data(self, X, y, y_numeric=True)
 
         if sample_weight is not None:
@@ -334,6 +334,7 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
             If ``y`` is a structured array with censored responses.
         """
         y, y_observed = split_censored_outcome(y)
+        _reject_misread(y, sample_weight, y_observed)
         if y_observed is not None and not np.all(y_observed):
             raise ValueError(
                 "the default score, the R^2 of the predicted means, is undefined for "
@@ -341,7 +342,6 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
                 "cross_val_score, GridSearchCV etc. to a callable (estimator, X, y) "
                 "that takes the censoring into account"
             )
-        _reject_temporal(y, sample_weight)
         return float(super().score(X, y, sample_weight=sample_weight))
 
     def cdf(self, X: npt.ArrayLike) -> npt.NDArray[np.float32]:
@@ -423,25 +423,31 @@ class IsotonicDistributionalRegressor(RegressorMixin, BaseEstimator):
     def _check_covariates(self, X: npt.ArrayLike) -> npt.NDArray[Any]:
         """Validate prediction-time covariates against the fitted model."""
         check_is_fitted(self)
-        _reject_temporal(X)
+        _reject_misread(X)
         return cast(npt.NDArray[Any], validate_data(self, X, reset=False))
 
     @staticmethod
     def _check_grid(values: npt.ArrayLike, name: str) -> npt.NDArray[np.float64]:
-        _reject_temporal(values)
+        _reject_misread(values)
         values = np.asarray(values, dtype=np.float64)
         if values.ndim > 1:
             raise ValueError(f"{name} must be a scalar or 1-D array-like")
         return values
 
 
-def _reject_temporal(*arguments: npt.ArrayLike | None) -> None:
-    """Reject ``datetime64`` and ``timedelta64`` input with the core's message.
+def _reject_misread(*arguments: npt.ArrayLike | None) -> None:
+    """Reject masked values and dates or durations with the core's messages.
 
-    The core does this for what it receives, but a cast to float on the way there
-    has already turned temporal values into raw unit counts.
+    The core does this for what it receives, but by then scikit-learn's validation
+    has dropped the mask, and a cast to float has turned temporal values into raw
+    unit counts.
     """
     for values in arguments:
+        if isinstance(values, np.ma.MaskedArray) and np.ma.is_masked(values):
+            raise ValueError(
+                "masked values are not supported; drop or fill them first, e.g. with "
+                "`np.ma.compressed` or `np.ma.filled`"
+            )
         array = np.asarray(values)
         # A list that mixes temporal scalars with numbers becomes an object array.
         elements = array.ravel() if array.dtype.kind == "O" else [array]
