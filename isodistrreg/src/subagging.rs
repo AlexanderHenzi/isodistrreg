@@ -330,6 +330,44 @@ impl<const STEPS: usize> ProgressTracker for MultiTracker<'_, STEPS> {
     fn finish(&self) {}
 }
 
+/// What the wrapper has to know about its member fits, to treat the full data the way that
+/// they treat their subsamples.
+trait Member: IsotonicDistributionalRegressionFit {
+    /// The checks that a fit runs on its data. Returns the number of observations.
+    fn validate<W: crate::Float>(
+        x: &[Self::X],
+        y: &[Self::Y],
+        y_observed: Option<&[bool]>,
+        weight: Option<&[W]>,
+        covariate_order: &Self::CovariateOrder,
+    ) -> Result<usize, Error>;
+}
+
+impl<X: crate::Float, Y: crate::Float> Member for total_order::Fit<X, Y> {
+    fn validate<W: crate::Float>(
+        x: &[X],
+        y: &[Y],
+        y_observed: Option<&[bool]>,
+        weight: Option<&[W]>,
+        _covariate_order: &Self::CovariateOrder,
+    ) -> Result<usize, Error> {
+        validate(x.as_chunks::<1>().0, y, y_observed, weight)
+    }
+}
+
+#[cfg(feature = "partial-order")]
+impl<X: crate::Float, Y: crate::Float> Member for partial_order::Fit<X, Y> {
+    fn validate<W: crate::Float>(
+        x: &[X],
+        y: &[Y],
+        y_observed: Option<&[bool]>,
+        weight: Option<&[W]>,
+        covariate_order: &Self::CovariateOrder,
+    ) -> Result<usize, Error> {
+        partial_order::validate(x, y, y_observed, weight, covariate_order)
+    }
+}
+
 macro_rules! impl_idr_fit_for {
     ($inner:ty) => {
         impl<X: crate::Float, Y: crate::Float> IsotonicDistributionalRegressionFit for Fit<$inner>
@@ -357,16 +395,8 @@ macro_rules! impl_idr_fit_for {
                 config: Self::Config,
                 progress: &dyn ProgressTracker,
             ) -> Result<Self, Error> {
-                if y.len() == 0 || x.len() % y.len() != 0 {
-                    return Err(Error::IncompatibleShapes {
-                        covariate_len: x.len(),
-                        response_len: y.len(),
-                        weight_len: weight.map(|slice| slice.len()),
-                        y_observed_len: y_observed.map(|slice| slice.len()),
-                    });
-                }
-                let dimension = x.len() / y.len();
-                let n = validate(x.chunks_exact(dimension), y, y_observed, weight)?;
+                let n = <$inner>::validate(x, y, y_observed, weight, &covariate_order)?;
+                let dimension = x.len() / n;
 
                 let (config, base_config) = config;
 
@@ -1033,6 +1063,61 @@ mod test {
             error.to_string(),
             "specify the number of subsamples when sampling with replacement",
         );
+    }
+
+    /// Mismatched lengths give the error of the member fit, with the lengths the caller
+    /// passed, whether or not one length divides the other.
+    #[test]
+    fn mismatched_lengths_are_reported_as_given() {
+        let message = |n_x: usize, n_y: usize, dimension: usize, config: Config| {
+            let x = vec![1.0; n_x * dimension];
+            let y = vec![1.0; n_y];
+            match dimension {
+                1 => Fit::<total_order::Fit<f64, f64>>::fit::<f64>(
+                    &x,
+                    &y,
+                    None,
+                    None,
+                    Increasing,
+                    StochasticOrder::StochasticDominance,
+                    false,
+                    (config, Default::default()),
+                    &crate::NoProgress,
+                )
+                .err(),
+                _ => Fit::<partial_order::Fit<f64, f64>>::fit::<f64>(
+                    &x,
+                    &y,
+                    None,
+                    None,
+                    CovariateGroups::empty(dimension),
+                    StochasticOrder::StochasticDominance,
+                    false,
+                    (config, Default::default()),
+                    &crate::NoProgress,
+                )
+                .err(),
+            }
+            .expect("the lengths do not match")
+            .to_string()
+        };
+        for (n_x, n_y, dimension) in [
+            (0, 4, 1),
+            (0, 4, 2),
+            (20, 10, 1),
+            (7, 2, 1),
+            (1, 10, 10),
+            (3, 100, 100),
+            (10, 20, 4),
+            (7, 14, 2),
+            (4, 0, 1),
+        ] {
+            let expected = format!("incompatible shapes; covariate {n_x}, response {n_y}");
+            let n = n_x.max(1);
+            assert_eq!(message(n_x, n_y, dimension, Config::disable(n)), expected);
+            let subagged = Config::parse(Some(3), None, false, n, Some(1), 1).unwrap();
+            assert_eq!(message(n_x, n_y, dimension, subagged), expected);
+        }
     }
 
     #[test]
