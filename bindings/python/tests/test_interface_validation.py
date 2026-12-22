@@ -246,6 +246,35 @@ def test_temporal_pandas_series_is_rejected_before_conversion():
         IDR(durations, [1.0, 2.0, 3.0])
 
 
+@pytest.mark.parametrize(
+    "call", TEMPORAL_ENTRY_POINTS.values(), ids=TEMPORAL_ENTRY_POINTS
+)
+@pytest.mark.parametrize(
+    "values",
+    [
+        [np.timedelta64(1, "D"), np.timedelta64(36, "h"), np.timedelta64(2, "D")],
+        [np.datetime64("2020-01-01"), np.datetime64("2020-01-02"), 3.0],
+        np.array([np.timedelta64(1, "D"), 2.0, None], dtype=object),
+    ],
+    ids=["list-of-mixed-units", "list-with-a-float", "object-array"],
+)
+def test_temporal_scalars_are_rejected_with_a_hint(call, values):
+    # None of these has a temporal dtype of its own, but the cast reads their elements
+    # as raw unit counts just the same: 1 day and 36 hours as 1 and 36.
+    with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+        call(values)
+
+
+@pytest.mark.parametrize(
+    "call", TEMPORAL_ENTRY_POINTS.values(), ids=TEMPORAL_ENTRY_POINTS
+)
+def test_temporal_pandas_dataframe_is_rejected_with_a_hint(call):
+    pd = pytest.importorskip("pandas")
+    durations = pd.DataFrame({"t": pd.to_timedelta([1, 2, 3], unit="D")})
+    with pytest.raises(ValueError, match=r"np\.timedelta64\(1"):
+        call(durations)
+
+
 def test_structured_y_with_temporal_time_field_is_rejected_with_a_hint():
     y = np.array([(1, True), (2, False)], dtype=[("time", "m8[D]"), ("event", "?")])
     with pytest.raises(ValueError, match="timedelta64 times are not supported"):

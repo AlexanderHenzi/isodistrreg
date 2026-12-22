@@ -2184,6 +2184,9 @@ fn reject_masked(ob: &Bound<'_, PyAny>) -> PyResult<()> {
 /// 1.6e18, and `[h]` values 24 times the `[D]` values of the same durations — with no
 /// trace of the unit in the fitted thresholds. Duck-typed on `.dtype.kind` so pandas
 /// Series are caught before `asarray` hands their temporal array to the cast.
+///
+/// The cast does the same to each `np.datetime64` or `np.timedelta64` in an object array,
+/// which is what NumPy makes of a list that mixes them with numbers.
 fn reject_temporal(ob: &Bound<'_, PyAny>) -> PyResult<()> {
     let Ok(dtype) = ob.getattr("dtype") else {
         return Ok(());
@@ -2192,6 +2195,18 @@ fn reject_temporal(ob: &Bound<'_, PyAny>) -> PyResult<()> {
         .getattr("kind")
         .and_then(|kind| kind.extract::<String>())
         .unwrap_or_default();
+    if kind == "O" && ob.cast::<PyUntypedArray>().is_ok() {
+        let numpy = ob.py().import("numpy")?;
+        let temporal =
+            (numpy.getattr("datetime64")?, numpy.getattr("timedelta64")?).into_pyobject(ob.py())?;
+        // Not `flat`, which fails for more than 32 dimensions.
+        for element in ob.call_method0("ravel")?.try_iter()? {
+            let element = element?;
+            if element.is_instance(&temporal)? {
+                return reject_temporal(&element);
+            }
+        }
+    }
     if kind == "M" || kind == "m" {
         return Err(PyValueError::new_err(format!(
             "{} input is not supported; pass numbers in an explicit unit instead, e.g. \
@@ -2221,7 +2236,10 @@ fn to_ndarray<'py>(ob: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyUntypedArray
         return Ok(array.clone());
     }
     reject_masked(ob)?;
-    asarray(ob, None)
+    let array = asarray(ob, None)?;
+    // Lists and `DataFrame`s have no dtype to check before.
+    reject_temporal(&array)?;
+    Ok(array)
 }
 
 /// A NumPy array argument in the one memory layout the extension works with.
@@ -2594,7 +2612,6 @@ fn kaplan_meier<'py>(
     // Normalize the input into a numpy array without coercing its dtype, so
     // the returned event-time array can match the dtype of `y`.
     let y_array = to_ndarray(&y)?;
-    reject_temporal(&y_array)?;
     if y_array.ndim() != 1 {
         return Err(PyValueError::new_err(format!(
             "y should be 1-dimensional, got an array with {} dimensions",
