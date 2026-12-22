@@ -1,7 +1,7 @@
 use crate::progress::ProgressTracker;
 use crate::routines::kaplan_meier;
 use crate::structures::{Decreasing, Direction, Increasing};
-use crate::total_order::hazard_rate_order::routines::remaining_weights;
+use crate::total_order::hazard_rate_order::routines::{NEGLIGIBLE_SURVIVAL, remaining_weights};
 use crate::total_order::routines::{
     pool_partitions_from_right_zero_weight_blocks, single_response,
 };
@@ -119,17 +119,18 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
         progress.increment();
         cdfs.iter().map(|v| 1.0 - v).collect()
     };
-    // Pin every leading group that can no longer hold mass — exactly, no epsilon:
+    // Pin every leading group that can no longer hold mass:
     // - `estimators == 0.0` marks groups whose last observation was an event: they died
     //   at the first threshold.
-    // - `survival == 0.0` additionally catches fully-censored covariates lying INSIDE
-    //   a dying event's partition span: their at-risk mass is exactly 0, so the span's
-    //   value is exactly 1 and their fitted survival exactly 0. Without pinning, the
-    //   next threshold would compute the ratio `estimators / survival = 1/0`.
+    // - a negligible survival additionally catches fully-censored covariates lying
+    //   INSIDE a dying event's partition span: their at-risk mass is exactly 0, so the
+    //   span's value is exactly 1 and their fitted survival exactly 0. Without pinning,
+    //   the next threshold would compute the ratio `estimators / survival = 1/0`.
     // Groups whose last observation is censored and that sit outside any dying span
     // keep a positive estimator and survival: they are frozen, not dead, and their
-    // CDF must stay below 1 — neither check ever fires for them.
-    while zero_count < n_covariate && (estimators[zero_count] == 0.0 || survival[zero_count] == 0.0)
+    // CDF must stay below 1.
+    while zero_count < n_covariate
+        && (estimators[zero_count] == 0.0 || survival[zero_count] < NEGLIGIBLE_SURVIVAL)
     {
         zero_count += 1;
     }
@@ -156,22 +157,25 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
 
         // Update zero count
         while data_index < observations.len() && observations[data_index].y == threshold {
-            // Fitted survival reaches exactly 0 only for groups that died (their
-            // snapped 0-estimator makes the partition value exactly 0) or whose
-            // censored-away mass sat inside a dying span; frozen groups keep a
-            // strictly positive survival and are never pinned.
-            while zero_count < n_covariate && survival[zero_count] == 0.0 {
+            // Fitted survival is exactly 0 for groups that died (their 0-estimator makes
+            // the partition value exactly 0) or whose censored-away mass sat inside a
+            // dying span. Survival is nondecreasing in the covariate, so the negligible
+            // ones lead.
+            while zero_count < n_covariate && survival[zero_count] < NEGLIGIBLE_SURVIVAL {
                 zero_count += 1;
             }
 
             let observation = &observations[data_index];
-            // The group at the cursor dies here exactly when this event is its last
-            // observation: censored mass at earlier responses already left, none remains
-            // at later ones, so the event consumes the whole remaining mass.
-            if observation.x == zero_count
+            if observation.x < zero_count {
+                // Left over in a group with negligible survival
+                data_index += 1;
+            } else if observation.x == zero_count
                 && observation.observed
                 && remaining_weights[data_index] == 0.0
             {
+                // The group at the cursor dies here exactly when this event is its last
+                // observation: censored mass at earlier responses already left, none
+                // remains at later ones, so the event consumes the whole remaining mass.
                 // No need to update the estimator, it won't be used from now on
                 zero_count += 1;
                 // Skip groups that already died earlier (estimators reach an exact 0 at

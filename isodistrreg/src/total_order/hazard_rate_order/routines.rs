@@ -1,5 +1,13 @@
 use crate::structures::Observation;
 
+/// Fitted survival below which a leading group counts as dead.
+///
+/// The CDF is exactly 1.0f32 long before. Survival can square from one threshold to the
+/// next, and the ratio regressions divide by it and use its square as a weight, so it has to
+/// be taken out before the square leaves the f32 range. It must not be much larger either: a
+/// group with a large weight can still influence the groups next to it.
+pub const NEGLIGIBLE_SURVIVAL: f32 = 1e-18;
+
 /// For each observation the weight its covariate has left after it, and for each covariate
 /// its total weight.
 ///

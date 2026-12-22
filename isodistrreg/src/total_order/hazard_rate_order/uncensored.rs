@@ -1,7 +1,7 @@
 use crate::progress::ProgressTracker;
 use crate::routines::empirical_cdf;
 use crate::structures::{Decreasing, Direction, Increasing};
-use crate::total_order::hazard_rate_order::routines::remaining_weights;
+use crate::total_order::hazard_rate_order::routines::{NEGLIGIBLE_SURVIVAL, remaining_weights};
 use crate::total_order::routines::pool_partitions_from_right_zero_weight_blocks;
 use crate::total_order::structures::{AlgorithmContext, WeightedPartition};
 use std::iter::{repeat, repeat_n};
@@ -152,11 +152,18 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     while observations[data_index].y < last_threshold {
         threshold = observations[data_index].y;
 
+        // Survival is nondecreasing in the covariate, so the negligible ones lead
+        while zero_count < n_covariate && survival[zero_count] < NEGLIGIBLE_SURVIVAL {
+            zero_count += 1;
+        }
         // Update zero count
         while observations[data_index].y == threshold {
             let observation = &observations[data_index];
-            // The group at the cursor dies here exactly when this is its last observation.
-            if observation.x == zero_count && remaining_weights[data_index] == 0.0 {
+            if observation.x < zero_count {
+                // Left over in a group with negligible survival
+                data_index += 1;
+            } else if observation.x == zero_count && remaining_weights[data_index] == 0.0 {
+                // The group at the cursor dies here exactly when this is its last observation.
                 // No need to update the estimator, it won't be used from now on
                 zero_count += 1;
                 // Skip groups whose observations were already exhausted earlier
