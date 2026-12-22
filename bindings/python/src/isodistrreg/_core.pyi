@@ -58,7 +58,8 @@ class IDR:
     decreasing:
         If True, fit is monotone decreasing in responses; default False.
     subsamples:
-        Optional integer, how many subsamples to create while subagging (default is 1: a single sample with all data)
+        Optional integer, the number of random subsamples to fit and average. By default (None) the model is
+        fitted once on all data; any integer, including 1, draws random subsamples (see ``subsample_size``).
     subsample_size:
         Optional float in (0, 1] or integer (at least 1, at most the number of observations) used
         for subagging. Observations with weight zero are never drawn and do not count.

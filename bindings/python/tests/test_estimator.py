@@ -95,6 +95,18 @@ class TestParameters:
         ).fit(X, y)
         assert not np.array_equal(fits[0].predict(X), other.predict(X))
 
+    def test_a_single_subsample_is_a_random_half(self, data):
+        X, y = data
+        single, half = (
+            IsotonicDistributionalRegressor(
+                subsamples=1, subsample_size=size, random_state=0
+            ).fit(X, y)
+            for size in (None, 0.5)
+        )
+        plain = IsotonicDistributionalRegressor().fit(X, y)
+        np.testing.assert_array_equal(single.predict(X), half.predict(X))
+        assert not np.array_equal(single.predict(X), plain.predict(X))
+
     def test_random_state_instance_is_consumed(self, data):
         X, y = data
         rng = np.random.RandomState(0)
