@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -127,3 +129,15 @@ def test_small_weight_after_a_large_one_is_kept():
     times, survival = kaplan_meier([1.0, 2.0], [True, True], [1e17, 1.0])
     np.testing.assert_array_equal(times, [1.0, 2.0])
     np.testing.assert_allclose(survival, [1e-17, 0.0])
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("weight", [None, [1.0, 2.0, 3.0, 4.0]])
+@pytest.mark.parametrize("signs", list(itertools.product([0.0, -0.0], repeat=3)))
+def test_signed_zeros_are_the_same_time(dtype, weight, signs):
+    y_observed = [True, False, True, True]
+    expected = kaplan_meier(np.array([0, 0, 0, 1], dtype), y_observed, weight)
+    np.testing.assert_array_equal(expected[0], [0, 1])
+    actual = kaplan_meier(np.array([*signs, 1.0], dtype), y_observed, weight)
+    np.testing.assert_array_equal(actual[0], expected[0])
+    np.testing.assert_allclose(actual[1], expected[1])

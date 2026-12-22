@@ -4,7 +4,7 @@ use isodistrreg::partial_order::{
     CovariateGroups, OrderingInfo, PredictionWorkspace, QualityIndicators,
     derive_transitive_reduction, preprocess_uncensored,
 };
-use isodistrreg::routines::{argsort_indices_unstable_by, argsort_unstable_by, lexicographic_cmp};
+use isodistrreg::routines::{argsort_indices_unstable_by, lexicographic_cmp};
 use isodistrreg::{CovariateInterpolator, Observation, ResponseCoordinate};
 use isodistrreg::{Decreasing, Direction, Increasing, StochasticOrder};
 use isodistrreg::{Error, quantile};
@@ -2464,6 +2464,9 @@ fn broadcast_shapes<const M: usize>(shapes: [&[usize]; M]) -> Option<Vec<usize>>
 /// [`f64::total_cmp`] / [`f32::total_cmp`] (NaN-safe), integers use [`Ord::cmp`].
 trait TimeValue: Element + Copy + PartialEq + 'static {
     fn total_cmp(&self, other: &Self) -> Ordering;
+
+    /// Turn -0.0 into 0.0: `total_cmp` tells them apart, while `==` does not.
+    fn canonical(self) -> Self;
 }
 
 macro_rules! impl_time_value_float {
@@ -2472,6 +2475,11 @@ macro_rules! impl_time_value_float {
             #[inline]
             fn total_cmp(&self, other: &Self) -> Ordering {
                 <$t>::total_cmp(self, other)
+            }
+
+            #[inline]
+            fn canonical(self) -> Self {
+                self + 0.0
             }
         }
     )+};
@@ -2483,6 +2491,11 @@ macro_rules! impl_time_value_int {
             #[inline]
             fn total_cmp(&self, other: &Self) -> Ordering {
                 Ord::cmp(self, other)
+            }
+
+            #[inline]
+            fn canonical(self) -> Self {
+                self
             }
         }
     )+};
@@ -2496,9 +2509,9 @@ fn kaplan_meier_jumps<T: TimeValue>(
     y_observed: ArrayView1<'_, bool>,
     weight: Option<ArrayView1<'_, f64>>,
 ) -> Vec<(T, f64)> {
-    let n = y.len();
     match weight {
         Some(weights) => {
+            let y: Vec<T> = y.iter().map(|time| time.canonical()).collect();
             let order = argsort_indices_unstable_by::<Increasing, _>(
                 // Sort event times before censoring times.
                 |a, b| {
@@ -2506,7 +2519,7 @@ fn kaplan_meier_jumps<T: TimeValue>(
                         .then(y_observed[a].cmp(&y_observed[b]).reverse())
                 },
                 // Zero-weight observations are never at risk and have no jump.
-                (0..n).filter(|&i| weights[i] > 0.0).collect(),
+                (0..y.len()).filter(|&i| weights[i] > 0.0).collect(),
             );
             // The weight at risk from each position on. Summed from the end, because
             // subtracting from the total leaves a rounding residue after the last group.
@@ -2533,26 +2546,23 @@ fn kaplan_meier_jumps<T: TimeValue>(
                 .collect()
         }
         None => {
-            let order = argsort_unstable_by::<Increasing, _>(
-                |a, b| {
-                    y[a].total_cmp(&y[b])
-                        .then(y_observed[a].cmp(&y_observed[b]).reverse())
-                },
-                n,
-            );
-            order
-                .chunk_by(|&i, &j| y[i] == y[j] && y_observed[i] == y_observed[j])
-                .scan((1.0, n), |(s, total_count), group| {
-                    let group_count = group.len();
-                    let head = group[0];
-                    let time = y[head];
-                    let event = y_observed[head];
+            let mut sample: Vec<(T, bool)> = izip!(y, y_observed)
+                .map(|(time, &event)| (time.canonical(), event))
+                .collect();
+            // Sort event times before censoring times.
+            sample.sort_unstable_by(|(a, a_observed), (b, b_observed)| {
+                a.total_cmp(b).then(b_observed.cmp(a_observed))
+            });
+            sample
+                .chunk_by(|a, b| a == b)
+                .scan((1.0, sample.len()), |(s, total_count), group| {
+                    let (time, event) = group[0];
 
                     let jump = event.then(|| {
-                        *s *= (*total_count - group_count) as f64 / *total_count as f64;
+                        *s *= (*total_count - group.len()) as f64 / *total_count as f64;
                         (time, *s)
                     });
-                    *total_count -= group_count;
+                    *total_count -= group.len();
                     Some(jump)
                 })
                 .flatten()
