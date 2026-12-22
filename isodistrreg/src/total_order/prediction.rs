@@ -185,7 +185,14 @@ pub fn search_covariate<X: Float>(target: X, slice: &[X]) -> CovariateCoordinate
 fn between_or_snap<X: Float>(target: X, slice: &[X], left: usize) -> CovariateCoordinate {
     let lo = slice[left];
     let hi = slice[left + 1];
-    let share_x = (target - lo) / (hi - lo);
+    let gap = hi - lo;
+    let share_x = if gap.is_finite() {
+        (target - lo) / gap
+    } else {
+        // Neighbours further apart than the largest finite value; halved, all differences fit
+        let half = X::from(0.5).unwrap();
+        (target * half - lo * half) / (hi * half - lo * half)
+    };
 
     let share = share_x.to_f32().unwrap();
     // Beyond this share, the two roundings in the blend could carry it past the right endpoint
@@ -420,6 +427,24 @@ mod test {
         assert_eq!(
             search_covariate(100.0, &[10.0, 20.0, 30.0]),
             CovariateCoordinate::Exact(2)
+        );
+    }
+
+    /// Neighbours whose distance overflows still interpolate linearly.
+    #[test]
+    fn between_with_overflowing_gap() {
+        for (target, share) in [(-0.5e308, 0.25), (0.0, 0.5), (0.9e308, 0.95)] {
+            assert_eq!(
+                search_covariate(target, &[-1e308, 1e308]),
+                CovariateCoordinate::Between { left: 0, share }
+            );
+        }
+        assert_eq!(
+            search_covariate(0.0, &[-2e38_f32, 2e38]),
+            CovariateCoordinate::Between {
+                left: 0,
+                share: 0.5
+            }
         );
     }
 }
