@@ -2700,9 +2700,10 @@ fn split_censored_outcome<'py>(
 /// Parameters
 /// ----------
 /// y : array_like, shape (n,)
-///     Event or censoring times. Any float or integer dtype; NaN is rejected.
-///     May also be a structured array holding both the times and the event
-///     indicators, as described for ``IDR``; ``y_observed`` is then omitted.
+///     Event or censoring times: ``float32``, ``float64`` or any 8- to 64-bit
+///     integer dtype, in either byte order; NaN is rejected. May also be a
+///     structured array holding both the times and the event indicators, as
+///     described for ``IDR``; ``y_observed`` is then omitted.
 /// y_observed : array_like, shape (n,), optional
 ///     Event indicators: ``True``/``1`` for an observed event, ``False``/``0``
 ///     for a right-censored observation. Must be a boolean array or a
@@ -2715,7 +2716,7 @@ fn split_censored_outcome<'py>(
 /// -------
 /// times : numpy.ndarray
 ///     The sorted distinct event times at which the survival curve jumps,
-///     with the same dtype as ``y``.
+///     with the same dtype as ``y``, in native byte order.
 /// survival : numpy.ndarray
 ///     The Kaplan-Meier survival probabilities just after each time in
 ///     ``times``.
@@ -2742,8 +2743,13 @@ fn kaplan_meier<'py>(
 
     // Normalize the input into a numpy array without coercing its dtype, so
     // the returned event-time array can match the dtype of `y`.
-    let y_array = to_ndarray(&y)?;
+    let mut y_array = to_ndarray(&y)?;
     ensure_1d("y", &y_array)?;
+    // Every dtype check below compares with a native dtype.
+    if y_array.dtype().is_native_byteorder() == Some(false) {
+        let native = y_array.dtype().call_method1("newbyteorder", ("=",))?;
+        y_array = y_array.call_method1("astype", (native,))?.cast_into()?;
+    }
     let (y_dtype, n) = (y_array.dtype(), y_array.len());
     if y_dtype.is_equiv_to(&dtype::<f64>(py)) || y_dtype.is_equiv_to(&dtype::<f32>(py)) {
         // NaN is not a meaningful event time; the sort below would silently

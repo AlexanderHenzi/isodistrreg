@@ -222,9 +222,11 @@ def kaplan_meier(
 """
 Compute the (weighted) Kaplan-Meier estimator of a right-censored sample.
 
-y: Event or censoring times, or a structured array holding both the times and the event indicators as
-    described for ``IDR``; ``y_observed`` is then omitted and otherwise required.
-Returns: the sorted distinct event times (same dtype as ``y``) and the survival probabilities just after each.
+y: Event or censoring times (float32, float64 or any 8- to 64-bit integer dtype, in either byte order), or a
+    structured array holding both the times and the event indicators as described for ``IDR``; ``y_observed``
+    is then omitted and otherwise required.
+Returns: the sorted distinct event times (same dtype as ``y``, in native byte order) and the survival
+    probabilities just after each.
 """
 
 def split_censored_outcome(

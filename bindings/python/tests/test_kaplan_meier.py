@@ -141,3 +141,22 @@ def test_signed_zeros_are_the_same_time(dtype, weight, signs):
     actual = kaplan_meier(np.array([*signs, 1.0], dtype), y_observed, weight)
     np.testing.assert_array_equal(actual[0], expected[0])
     np.testing.assert_allclose(actual[1], expected[1])
+
+
+@pytest.mark.parametrize("dtype", ["f4", "f8", "i2", "i4", "i8", "u4"])
+def test_accepts_either_byte_order(dtype):
+    native = np.asarray(TIME_VALUES, dtype=dtype)
+    swapped = native.astype(native.dtype.newbyteorder("S"))
+    structured = np.empty(len(native), [("time", swapped.dtype), ("event", "?")])
+    structured["time"], structured["event"] = native, EVENT_VALUES
+    for args in [(swapped, EVENT_VALUES), (structured,)]:
+        times, survival = kaplan_meier(*args)
+        assert times.dtype == native.dtype
+        np.testing.assert_array_equal(times, EXPECTED_TIMES)
+        np.testing.assert_allclose(survival, EXPECTED_SURVIVAL)
+
+
+@pytest.mark.parametrize("dtype", [">f4", ">f8", "<f4", "<f8"])
+def test_rejects_nan_in_either_byte_order(dtype):
+    with pytest.raises(ValueError, match="NaN"):
+        kaplan_meier(np.array([1.0, np.nan], dtype), [True, True])
