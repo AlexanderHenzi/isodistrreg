@@ -217,22 +217,22 @@ where
 // f32), so any type fits — typically the caller's `Y: Float` threshold type.
 pub fn empirical_cdf<C, Y, I: Into<Observation<C, Y, (), f32>>>(
     observations: impl Iterator<Item = I>,
-    total_weight: f32,
 ) -> Vec<f32> {
+    // Sum weights, not shares: the rounding of equal shares has the same sign every time and
+    // would add up over the observations.
+    // f64, because the rounding errors of an f32 sum add up
+    let mut consumed = 0.0_f64;
     let mut cdf: Vec<f32> = observations
         .map(Into::into)
-        .scan(0.0, |acc, o| {
-            *acc += o.weight / total_weight;
-            // Ensure numerical imprecision won't get us out of [0, 1]
-            *acc = acc.clamp(0.0, 1.0);
-            Some(*acc)
+        .map(|o| {
+            consumed += f64::from(o.weight);
+            consumed as f32
         })
         .collect();
-    // The final cumulative value is total_weight / total_weight — exactly 1. Pin it so
-    // downstream proper-CDF checks (e.g. `prediction::mean`) see 1.0 rather than
-    // accumulated f32 round-off like 0.99999994.
-    if let Some(last) = cdf.last_mut() {
-        *last = 1.0;
+    // The last value is total / total, exactly 1 as downstream proper-CDF checks (e.g.
+    // `prediction::mean`) need it.
+    for value in &mut cdf {
+        *value /= consumed as f32;
     }
     cdf
 }
@@ -671,17 +671,40 @@ mod test {
     #[test]
     fn empirical_cdf_ends_at_exactly_one() {
         let weights = [1.0f32, 1.5, 0.75, 0.5, 1.5, 0.75];
-        let cdf = empirical_cdf(
-            weights.iter().map(|&weight| Observation {
-                x: (),
-                y: (),
-                observed: (),
-                weight,
-            }),
-            weights.iter().sum(),
-        );
+        let cdf = empirical_cdf(weights.iter().map(|&weight| Observation {
+            x: (),
+            y: (),
+            observed: (),
+            weight,
+        }));
         assert_eq!(*cdf.last().unwrap(), 1.0);
         assert!(cdf.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    /// Neither the shares nor the sums of the weights add up their rounding errors.
+    #[test]
+    fn empirical_cdf_does_not_drift() {
+        let n = 100_000;
+        for weights in [[1.0, 1.0], [0.1, 0.1], [0.1, 0.2f32]] {
+            // Neither value of the weights has a pattern in the responses
+            let weight = |i: usize| weights[(i * i / 7) % 2];
+            let cdf = empirical_cdf((0..n).map(|y| Observation {
+                x: (),
+                y,
+                observed: (),
+                weight: weight(y),
+            }));
+            let total: f64 = (0..n).map(|i| f64::from(weight(i))).sum();
+            let mut consumed = 0.0;
+            for (i, &value) in cdf.iter().enumerate() {
+                consumed += f64::from(weight(i));
+                let expected = consumed / total;
+                assert!(
+                    (f64::from(value) - expected).abs() < 1e-6,
+                    "{weights:?}, index {i}: {value} instead of {expected}",
+                );
+            }
+        }
     }
 
     #[test]

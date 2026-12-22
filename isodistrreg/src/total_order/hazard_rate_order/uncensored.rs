@@ -69,7 +69,7 @@ pub fn algorithm<D: Direction, X: crate::Float, Y: crate::Float>(
     if unique_covariates.len() == 1 {
         // Single covariate -> a single empirical cdf
         // Observations have been deduplicated so responses are unique
-        return empirical_cdf(observations.iter().copied(), covariate_statistics[0].weight);
+        return empirical_cdf(observations.iter().copied());
     }
 
     // At least two thresholds

@@ -329,7 +329,6 @@ impl<X: Float, Y: Float> IsotonicDistributionalRegressionFit for Fit<X, Y> {
                         // f64 instead of accumulating per-term f32 roundoff.
                         weight: group.into_iter().map(|(_, w)| *w).sum::<f64>() as f32,
                     }),
-                algorithm_context.weight.iter().copied().sum::<f64>() as f32,
             );
             let output = Self {
                 increasing: !decreasing,
